@@ -1,3 +1,29 @@
+# HSNet ABC redesign
+
+The current model is in `HSNet/lib/pvt.py`. Run the upstream training and testing scripts from the `HSNet` directory.
+
+- A: semantic-conditioned directional/context structure enhancement at three decoder levels.
+- B: regional-continuity Mamba-style selective state-space block at the deepest level. Region sequences use four parallel scan orders with shared weights and are restored to their original coordinates before fusion.
+- C: local 3×3 correspondence, bounded sampling offsets, and feature alignment at three decoder levels.
+
+```python
+from lib.pvt import HSNet
+model = HSNet()  # loads ./pretrained_pth/pvt_v2_b2.pth when available
+# Explicit random initialization and ablation switches:
+model = HSNet(pretrained=None, use_a=True, use_b=True, use_c=True)
+p1, p2, p3, p4 = model(images)
+```
+
+Use PyTorch 2.x, a matching torchvision, and timm==0.6.13. Inputs are RGB with both spatial dimensions at least 32. Each output is a raw binary logit at input resolution. The original four-head loss and summed-logit inference interfaces remain usable. New decoder weights require retraining.
+
+The selective SSM uses input-dependent step sizes and state input/output parameters, a negative diagonal transition matrix, causal depthwise sequence convolution and an output gate. This repository uses a PyTorch reference recurrence based on the Mamba formulation (Gu and Dao, arXiv:2312.00752). It does not use the optimized mamba-ssm CUDA kernel. Runtime and CUDA training remain unbenchmarked. Regional pooling uses stride 2 with a maximum 16×16 token grid. These are implementation choices requiring ablation.
+
+CPU checks passed for forward/backward on all eight A/B/C switch combinations at 65×97, finite gradients including A gates, SSM transitions and C offsets, and full-model inference at 352×352. Full configuration has 24,987,952 parameters. Dataset accuracy has not been measured.
+
+The earlier HSNet-PD prototype remains at repository root. Its diagrams and checkpoints describe that earlier implementation. Use the model in HSNet/lib/pvt.py for the current ABC architecture.
+
+---
+
 # HSNet-PD
 
 HSNet-PD is a binary polyp-segmentation research model built on the four-stage
