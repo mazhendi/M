@@ -1,3 +1,40 @@
+## R1 / R2 controlled experiments
+
+Default `HSNet()` remains the v3 model. Existing v3 state dictionaries keep identical keys and computation.
+
+| Run | channel | fusion_variant | Change |
+| --- | --- | --- | --- |
+| R0 / v3 | 32 | v3 | Existing baseline |
+| R1 | 64 | v3 | Increase common decoder width only |
+| R2 | 32 | r2 | Replace C only with content-conditioned spatial MLP |
+| R3 (optional) | 64 | r2 | Combine only after R1/R2 results |
+
+R2 C conditions each branch on its own feature and the signed cross-layer difference via a 1×1 projection, then LN, Linear expansion, GELU, depthwise 3×3 convolution, Linear compression and LayerScale (0.001). Original branch projections, final fusion, A, official Mamba B, four heads and equal losses stay the same. This tests the combined C change; separate internal ablations are needed if it works.
+
+From `HSNet/`, select the following flags in your established v3 training runner:
+
+```sh
+# R1
+python Train.py --channel 64 --fusion_variant v3 --batchsize 16 --train_save ./model_pth/R1/
+# R2
+python Train.py --channel 32 --fusion_variant r2 --batchsize 16 --train_save ./model_pth/R2/
+```
+
+Use the same initialization, seed, augmentation, data split, epoch budget, optimizer and model-selection rule as R0. These commands select architecture and output directories; the upstream Train.py is not a reproduction of any externally modified v3 runner. It retains upstream evaluation/model-selection behavior, including selection from test_path/test; supply an independently held-out validation split there for a new protocol. If changing the protocol, rerun R0 under it too.
+
+Use matching architecture when loading checkpoints and separate result folders:
+
+```sh
+python Test.py --channel 64 --fusion_variant v3 --pth_path ./model_pth/R1/PolypPVT.pth --result_path ./result_map/R1/
+python Test.py --channel 32 --fusion_variant r2 --pth_path ./model_pth/R2/PolypPVT.pth --result_path ./result_map/R2/
+```
+
+Train.py now uses `reduction='none'` for explicit pixelwise BCE. Test.py honors testsize, avoids unnecessary backbone-weight loading, and removes an unused scipy.misc import.
+
+Validation of this change: default v3 strict checkpoint loading and outputs match the previous implementation exactly on CPU with B disabled. R1/R2 passed 65×97 forward/backward with finite gradients for all active parameters, and 352×352 CPU inference, with B explicitly disabled because this environment has no CUDA Mamba runtime. Full official-Mamba GPU runs, six-metric dataset evaluation and speed/memory benchmarks are pending. Your previously reported v3 measurements remain the baseline; no R1/R2 training results have been produced here.
+
+---
+
 # HSNet ABC — official multi-scale Mamba and difference MLP
 
 Current model is in `HSNet/lib/pvt.py`. Earlier diagrams labelled Linear SSM and earlier root-level HSNet-PD files describe previous versions.
