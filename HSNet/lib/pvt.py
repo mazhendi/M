@@ -135,7 +135,7 @@ class BidirectionalDifferenceFusion(nn.Module):
 
 
 class SpatialConditionedMLP(nn.Module):
-    """R2 C branch: own features and signed difference, then spatial channel MLP."""
+    """R2 C branch: own and cross-layer features, then spatial channel MLP."""
     def __init__(self, width):
         super().__init__()
         self.condition = nn.Conv2d(2 * width, width, 1)
@@ -146,8 +146,8 @@ class SpatialConditionedMLP(nn.Module):
         self.compress = nn.Linear(2 * width, width)
         self.layer_scale = nn.Parameter(torch.full((width,), 1e-3))
 
-    def forward(self, feature, difference):
-        conditioned = self.condition(torch.cat((feature, difference), dim=1))
+    def forward(self, feature, context):
+        conditioned = self.condition(torch.cat((feature, context), dim=1))
         tokens = self.norm(conditioned.permute(0, 2, 3, 1))
         expanded = self.activation(self.expand(tokens)).permute(0, 3, 1, 2)
         spatial = self.spatial(expanded).permute(0, 2, 3, 1)
@@ -169,9 +169,8 @@ class SpatialConditionedFusion(nn.Module):
         shallow = self.shallow_projection(shallow)
         deep = self.deep_projection(resize(deep, shallow.shape[-2:]))
         if self.enabled:
-            difference = shallow - deep
-            corrected_shallow = shallow + self.shallow_mlp(shallow, difference)
-            corrected_deep = deep + self.deep_mlp(deep, -difference)
+            corrected_shallow = shallow + self.shallow_mlp(shallow, deep)
+            corrected_deep = deep + self.deep_mlp(deep, shallow)
             return self.fuse(torch.cat((corrected_shallow, corrected_deep), dim=1))
         return self.fuse(torch.cat((shallow, deep), dim=1))
 
