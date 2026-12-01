@@ -1,8 +1,8 @@
-"""HSNet ABC redesign: structure enhancement, regional Mamba and spatial alignment.
+"""HSNet ABC redesign: structure enhancement, multi-scale linear SSM and difference MLP.
 
-PVTv2-B2 backbone from upstream HSNet. Mamba-style input-dependent selective
-state-space recurrence follows Gu and Dao, Mamba (2023), arXiv:2312.00752.
-The reference PyTorch scan works on CPU/CUDA without a custom extension.
+PVTv2-B2 backbone from upstream HSNet. B uses fixed, globally learned linear
+state-space parameters, independent of input and sequence position.
+Four raw logits use equal-sum inference and four independent structure losses.
 """
 import math
 import os
@@ -58,17 +58,20 @@ class SemanticStructureEnhancement(nn.Module):
         ))
 
 
-class SelectiveStateSpace(nn.Module):
-    """Mamba-style selective SSM on B,L,C sequences with shared directional weights."""
+class LinearStateSpace(nn.Module):
+    """Single raster-order linear SSM, globally learned input-independent parameters.
 
+    A is negative diagonal; zero-order-hold discretization uses one learned,
+    input-independent positive step per channel. State is reset for each image.
+    """
     def __init__(self, width, state_size=8):
         super().__init__()
-        self.state_size = state_size
         self.input_projection = nn.Linear(width, 2 * width)
         self.sequence_conv = nn.Conv1d(width, width, 3, padding=2, groups=width)
-        self.parameter_projection = nn.Linear(width, width + 2 * state_size, bias=False)
-        self.delta_bias = nn.Parameter(torch.full((width,), -3.0))
         self.a_log = nn.Parameter(torch.arange(1, state_size + 1).float().log().repeat(width, 1))
+        self.log_step = nn.Parameter(torch.full((width,), -3.0))
+        self.input_state = nn.Parameter(torch.randn(width, state_size) / state_size ** 0.5)
+        self.output_state = nn.Parameter(torch.randn(width, state_size) / state_size ** 0.5)
         self.skip = nn.Parameter(torch.ones(width))
         self.output_projection = nn.Linear(width, width)
 
@@ -77,105 +80,90 @@ class SelectiveStateSpace(nn.Module):
         value, gate = self.input_projection(tokens).chunk(2, dim=-1)
         length = tokens.shape[1]
         value = F.silu(self.sequence_conv(value.transpose(1, 2))[..., :length].transpose(1, 2))
-        parameters = self.parameter_projection(value).float()
-        delta, input_state, output_state = torch.split(
-            parameters, (value.shape[-1], self.state_size, self.state_size), dim=-1
-        )
-        delta = F.softplus(delta + self.delta_bias.float())
-        decay = -self.a_log.float().exp()
         value = value.float()
-        state = value.new_zeros(value.shape[0], value.shape[2], self.state_size)
+        transition = -self.a_log.float().exp()
+        step = F.softplus(self.log_step.float())[:, None]
+        discrete_a = (step * transition).exp()
+        discrete_b = torch.expm1(step * transition) / transition * self.input_state.float()
+        state = value.new_zeros(value.shape[0], value.shape[-1], transition.shape[-1])
         outputs = []
         for index in range(length):
-            step = delta[:, index, :, None]
-            state = (step * decay).exp() * state + (
-                step * input_state[:, index, None, :] * value[:, index, :, None]
-            )
+            state = discrete_a * state + discrete_b * value[:, index, :, None]
             outputs.append(
-                (state * output_state[:, index, None, :]).sum(-1)
+                (state * self.output_state.float()).sum(-1)
                 + self.skip.float() * value[:, index]
             )
         result = torch.stack(outputs, dim=1) * F.silu(gate.float())
         return self.output_projection(result.to(source_dtype))
 
 
-class RegionalContinuityMamba(nn.Module):
-    """B: four parallel region scans modulate the unpooled pixel pathway."""
-
-    def __init__(self, width, region_stride=2, max_grid=16):
+class StateSpaceScaleBranch(nn.Module):
+    def __init__(self, width, dilation):
         super().__init__()
-        self.region_stride = region_stride
-        self.max_grid = max_grid
+        self.spatial = nn.Conv2d(width, width, 3, padding=dilation,
+                                 dilation=dilation, groups=width)
         self.norm = nn.LayerNorm(width)
-        self.scan = SelectiveStateSpace(width)
-        self.merge = nn.LayerNorm(width)
-        self.pixel = nn.Sequential(
-            nn.Conv2d(width, width, 3, padding=1, groups=width),
-            conv_norm(width, width),
-        )
-        self.affine = nn.Conv2d(width, 2 * width, 1)
-        self.output = conv_norm(width, width)
+        self.ssm = LinearStateSpace(width)
+        self.project = nn.Conv2d(width, width, 1)
 
     def forward(self, feature):
         batch, channels, height, width = feature.shape
-        grid_h = min(self.max_grid, max(1, math.ceil(height / self.region_stride)))
-        grid_w = min(self.max_grid, max(1, math.ceil(width / self.region_stride)))
-        regions = F.adaptive_avg_pool2d(feature, (grid_h, grid_w))
-        horizontal = regions.flatten(2).transpose(1, 2)
-        vertical = regions.transpose(2, 3).flatten(2).transpose(1, 2)
-        sequences = torch.cat(
-            (horizontal, horizontal.flip(1), vertical, vertical.flip(1)), dim=0
-        )
-        forward_h, reverse_h, forward_v, reverse_v = self.scan(
-            self.norm(sequences)
-        ).chunk(4, dim=0)
-        merged_h = (forward_h + reverse_h.flip(1)).transpose(1, 2).reshape(
-            batch, channels, grid_h, grid_w
-        )
-        merged_v = (forward_v + reverse_v.flip(1)).transpose(1, 2).reshape(
-            batch, channels, grid_w, grid_h
-        ).transpose(2, 3)
-        merged = (merged_h + merged_v) / 4
-        merged = self.merge(merged.permute(0, 2, 3, 1)).permute(0, 3, 1, 2)
-        gamma, beta = self.affine(resize(merged, (height, width))).chunk(2, dim=1)
-        return feature + self.output((1 + gamma) * self.pixel(feature) + beta)
+        tokens = self.spatial(feature).flatten(2).transpose(1, 2)
+        tokens = self.ssm(self.norm(tokens))
+        restored = tokens.transpose(1, 2).reshape(batch, channels, height, width)
+        return self.project(restored)
 
 
-class CrossScaleSpatialAlignment(nn.Module):
-    """C: local correspondence predicts bounded pixel-unit sampling offsets."""
-
-    def __init__(self, width, max_offset=2.0):
+class MultiScaleStateSpace(nn.Module):
+    """B: symmetric dilation-1/3 branches with independent conventional SSMs."""
+    def __init__(self, width):
         super().__init__()
-        self.max_offset = max_offset
-        self.query = nn.Conv2d(width, width, 1)
-        self.key = nn.Conv2d(width, width, 1)
-        self.offset = nn.Conv2d(9, 2, 3, padding=1)
-        nn.init.zeros_(self.offset.weight)
-        nn.init.zeros_(self.offset.bias)
+        self.project = nn.Conv2d(width, width, 1)
+        self.fine = StateSpaceScaleBranch(width, dilation=1)
+        self.coarse = StateSpaceScaleBranch(width, dilation=3)
+        self.fuse = conv_norm(2 * width, width)
+
+    def forward(self, feature):
+        projected = self.project(feature)
+        return feature + self.fuse(torch.cat(
+            (self.fine(projected), self.coarse(projected)), dim=1
+        ))
+
+
+class DifferenceMLP(nn.Module):
+    def __init__(self, width):
+        super().__init__()
+        self.norm = nn.LayerNorm(width)
+        self.layers = nn.Sequential(nn.Linear(width, 2 * width), nn.GELU(),
+                                    nn.Linear(2 * width, width))
+        self.layer_scale = nn.Parameter(torch.full((width,), 1e-3))
+
+    def forward(self, difference):
+        tokens = difference.permute(0, 2, 3, 1)
+        correction = self.layers(self.norm(tokens)) * self.layer_scale
+        return correction.permute(0, 3, 1, 2)
+
+
+class BidirectionalDifferenceFusion(nn.Module):
+    """C: opposite signed differences drive two independent pointwise MLPs."""
+    def __init__(self, width, enabled=True):
+        super().__init__()
+        self.enabled = enabled
+        self.shallow_projection = nn.Conv2d(width, width, 1)
+        self.deep_projection = nn.Conv2d(width, width, 1)
+        self.shallow_mlp = DifferenceMLP(width) if enabled else None
+        self.deep_mlp = DifferenceMLP(width) if enabled else None
         self.fuse = conv_norm(2 * width, width, 3)
 
     def forward(self, shallow, deep):
-        batch, channels, height, width = shallow.shape
-        context = resize(deep, (height, width))
-        query = self.query(shallow)
-        key = self.key(context)
-        neighbors = F.unfold(key, 3, padding=1).reshape(batch, channels, 9, height, width)
-        correlation = (query.unsqueeze(2) * neighbors).sum(1) / math.sqrt(channels)
-        valid = F.unfold(key.new_ones(1, 1, height, width), 3, padding=1)
-        valid = valid.reshape(1, 9, height, width).bool()
-        weights = correlation.masked_fill(~valid, float("-inf")).softmax(dim=1)
-        offsets = self.max_offset * self.offset(weights).tanh()
-        # align_corners=False: pixel centers and offsets both use width/height.
-        rows = (torch.arange(height, device=shallow.device, dtype=torch.float32) + 0.5) * 2 / height - 1
-        columns = (torch.arange(width, device=shallow.device, dtype=torch.float32) + 0.5) * 2 / width - 1
-        grid_y, grid_x = torch.meshgrid(rows, columns, indexing="ij")
-        base = torch.stack((grid_x, grid_y), dim=-1).unsqueeze(0)
-        scale = offsets.new_tensor((2 / width, 2 / height)).view(1, 1, 1, 2)
-        grid = base + offsets.permute(0, 2, 3, 1).float() * scale
-        aligned = F.grid_sample(
-            context.float(), grid, mode="bilinear", padding_mode="border", align_corners=False
-        ).to(context.dtype)
-        return self.fuse(torch.cat((shallow, aligned), dim=1))
+        shallow = self.shallow_projection(shallow)
+        deep = self.deep_projection(resize(deep, shallow.shape[-2:]))
+        if self.enabled:
+            difference = shallow - deep
+            corrected_shallow = shallow + self.shallow_mlp(difference)
+            corrected_deep = deep + self.deep_mlp(-difference)
+            return self.fuse(torch.cat((corrected_shallow, corrected_deep), dim=1))
+        return self.fuse(torch.cat((shallow, deep), dim=1))
 
 
 class Decoder(nn.Module):
@@ -184,9 +172,12 @@ class Decoder(nn.Module):
         self.projections = nn.ModuleList(
             conv_norm(channels, width) for channels in (64, 128, 320, 512)
         )
-        self.regional = RegionalContinuityMamba(width) if use_b else nn.Identity()
-        self.structure = nn.ModuleList(SemanticStructureEnhancement(width) for _ in range(3))
-        self.alignment = nn.ModuleList(CrossScaleSpatialAlignment(width) for _ in range(3))
+        self.regional = MultiScaleStateSpace(width) if use_b else nn.Identity()
+        self.structure = nn.ModuleList(
+            SemanticStructureEnhancement(width) if use_a else nn.Identity()
+            for _ in range(3)
+        )
+        self.fusion = nn.ModuleList(BidirectionalDifferenceFusion(width, use_c) for _ in range(3))
         self.use_a = use_a
         self.use_c = use_c
 
@@ -196,12 +187,7 @@ class Decoder(nn.Module):
         for index in range(2, -1, -1):
             deep = decoded[-1]
             shallow = self.structure[index](skips[index], deep) if self.use_a else skips[index]
-            if self.use_c:
-                result = self.alignment[index](shallow, deep)
-            else:
-                result = self.alignment[index].fuse(torch.cat(
-                    (shallow, resize(deep, shallow.shape[-2:])), dim=1
-                ))
+            result = self.fusion[index](shallow, deep)
             decoded.append(result)
         return tuple(reversed(decoded))
 
