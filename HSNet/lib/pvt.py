@@ -134,11 +134,10 @@ class BidirectionalDifferenceFusion(nn.Module):
         return self.fuse(torch.cat((shallow, deep), dim=1))
 
 
-class SpatialConditionedMLP(nn.Module):
-    """R2 C branch: own and cross-layer features, then spatial channel MLP."""
+class SpatialMLP(nn.Module):
+    """R2 branch: independent spatial channel MLP with LayerScale."""
     def __init__(self, width):
         super().__init__()
-        self.condition = nn.Conv2d(2 * width, width, 1)
         self.norm = nn.LayerNorm(width)
         self.expand = nn.Linear(width, 2 * width)
         self.activation = nn.GELU()
@@ -146,31 +145,30 @@ class SpatialConditionedMLP(nn.Module):
         self.compress = nn.Linear(2 * width, width)
         self.layer_scale = nn.Parameter(torch.full((width,), 1e-3))
 
-    def forward(self, feature, context):
-        conditioned = self.condition(torch.cat((feature, context), dim=1))
-        tokens = self.norm(conditioned.permute(0, 2, 3, 1))
+    def forward(self, feature):
+        tokens = self.norm(feature.permute(0, 2, 3, 1))
         expanded = self.activation(self.expand(tokens)).permute(0, 3, 1, 2)
         spatial = self.spatial(expanded).permute(0, 2, 3, 1)
         return (self.compress(spatial) * self.layer_scale).permute(0, 3, 1, 2)
 
 
-class SpatialConditionedFusion(nn.Module):
-    """R2: symmetric content-conditioned spatial MLP residual corrections."""
+class DualBranchSpatialMLPFusion(nn.Module):
+    """R2: independent shallow/deep spatial MLP residuals, then concatenation."""
     def __init__(self, width, enabled=True):
         super().__init__()
         self.enabled = enabled
         self.shallow_projection = nn.Conv2d(width, width, 1)
         self.deep_projection = nn.Conv2d(width, width, 1)
-        self.shallow_mlp = SpatialConditionedMLP(width) if enabled else None
-        self.deep_mlp = SpatialConditionedMLP(width) if enabled else None
+        self.shallow_mlp = SpatialMLP(width) if enabled else None
+        self.deep_mlp = SpatialMLP(width) if enabled else None
         self.fuse = conv_norm(2 * width, width, 3)
 
     def forward(self, shallow, deep):
         shallow = self.shallow_projection(shallow)
         deep = self.deep_projection(resize(deep, shallow.shape[-2:]))
         if self.enabled:
-            corrected_shallow = shallow + self.shallow_mlp(shallow, deep)
-            corrected_deep = deep + self.deep_mlp(deep, shallow)
+            corrected_shallow = shallow + self.shallow_mlp(shallow)
+            corrected_deep = deep + self.deep_mlp(deep)
             return self.fuse(torch.cat((corrected_shallow, corrected_deep), dim=1))
         return self.fuse(torch.cat((shallow, deep), dim=1))
 
@@ -186,7 +184,7 @@ class Decoder(nn.Module):
             SemanticStructureEnhancement(width) if use_a else nn.Identity()
             for _ in range(3)
         )
-        fusion_class = {"v3": BidirectionalDifferenceFusion, "r2": SpatialConditionedFusion}[fusion_variant]
+        fusion_class = {"v3": BidirectionalDifferenceFusion, "r2": DualBranchSpatialMLPFusion}[fusion_variant]
         self.fusion = nn.ModuleList(fusion_class(width, use_c) for _ in range(3))
         self.use_a = use_a
         self.use_c = use_c
