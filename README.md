@@ -1,88 +1,40 @@
-# HSNet ABC redesign
+# HSNet ABC — multi-scale linear SSM and difference MLP
 
-The current model is in `HSNet/lib/pvt.py`. Run the upstream training and testing scripts from the `HSNet` directory.
+Current model: `HSNet/lib/pvt.py`. This supersedes the earlier HSNet-PD prototype at repository root and the earlier regional-Mamba/spatial-alignment implementation.
 
-- A: semantic-conditioned directional/context structure enhancement at three decoder levels.
-- B: regional-continuity Mamba-style selective state-space block at the deepest level. Region sequences use four parallel scan orders with shared weights and are restored to their original coordinates before fusion.
-- C: local 3×3 correspondence, bounded sampling offsets, and feature alignment at three decoder levels.
+## Architecture
+
+- PVTv2-B2 encoder, four projections to 32 channels by default.
+- A: directional (1×5 then 5×1 depthwise convolutions) and contextual (3×3 then 5×5) branches, gated by their features and resized deep context. Applied at three skip levels.
+- B: deepest level only. Two independent, symmetric branches with 3×3 depthwise convolutions at dilation 1 and 3, LayerNorm, raster-order sequence SSM, reshape and pointwise projection. Direct concatenation and residual fusion. No scale-selection block.
+- SSM: globally learned, input-independent diagonal transition, input/output matrices and channel steps. Negative continuous transitions and zero-order-hold discretization. A causal DWConv1D and SiLU precede the recurrence; an input-derived output gate wraps it. State resets on every call. One sequence per image, no four-direction scanning. This is a conventional linear SSM wrapper, not selective Mamba.
+- C: resize and project shallow/deep features; feed opposite signed differences to two independent LN–Linear(C,2C)–GELU–Linear(2C,C) paths. Channel-wise LayerScale initialized at 0.001 controls residual corrections. Concatenate corrected features and fuse with Conv3×3–GN–GELU. Applied at three decoder levels.
+
+The model has four independent 1×1 prediction heads. Each returns full-input-resolution raw logits, finest to coarsest. **MSP and learned scale-weight prediction are absent.** Training uses four equal structure losses, and inference applies sigmoid to the equal sum of four logits.
+
+## Usage
+
+Use PyTorch 2.x, matching torchvision, and timm==0.6.13. Run original scripts from the HSNet directory. Obtain datasets and backbone initialization separately as described in HSNet/README.md.
 
 ```python
 from lib.pvt import HSNet
-model = HSNet()  # loads ./pretrained_pth/pvt_v2_b2.pth when available
-# Explicit random initialization and ablation switches:
-model = HSNet(pretrained=None, use_a=True, use_b=True, use_c=True)
+
+model = HSNet()  # optional ./pretrained_pth/pvt_v2_b2.pth
 p1, p2, p3, p4 = model(images)
+probability = (p1 + p2 + p3 + p4).sigmoid()
+
+# Explicit random initialization / ablations
+model = HSNet(pretrained=None, use_a=True, use_b=True, use_c=True)
 ```
 
-Use PyTorch 2.x, a matching torchvision, and timm==0.6.13. Inputs are RGB with both spatial dimensions at least 32. Each output is a raw binary logit at input resolution. The original four-head loss and summed-logit inference interfaces remain usable. New decoder weights require retraining.
+Missing default backbone weights emit a warning and use random initialization. New model checkpoints require retraining and matching channel/module settings. Older original-HSNet and HSNet-PD decoder checkpoints are incompatible.
 
-The selective SSM uses input-dependent step sizes and state input/output parameters, a negative diagonal transition matrix, causal depthwise sequence convolution and an output gate. This repository uses a PyTorch reference recurrence based on the Mamba formulation (Gu and Dao, arXiv:2312.00752). It does not use the optimized mamba-ssm CUDA kernel. Runtime and CUDA training remain unbenchmarked. Regional pooling uses stride 2 with a maximum 16×16 token grid. These are implementation choices requiring ablation.
+Input is RGB with both dimensions at least 32. `channel` must be a positive multiple of 8. The SSM uses a portable PyTorch sequential reference implementation without custom CUDA extensions; GPU speed and mixed-precision training have not been benchmarked.
 
-CPU checks passed for forward/backward on all eight A/B/C switch combinations at 65×97, finite gradients including A gates, SSM transitions and C offsets, and full-model inference at 352×352. Full configuration has 24,987,952 parameters. Dataset accuracy has not been measured.
+## Validation
 
-The earlier HSNet-PD prototype remains at repository root. Its diagrams and checkpoints describe that earlier implementation. Use the model in HSNet/lib/pvt.py for the current ABC architecture.
+CPU checks passed for all eight A/B/C switch combinations at 65×97 with four-output BCE backward, finite gradients for every active parameter, full-model 352×352 inference, strict checkpoint reload and SSM state-reset determinism. Full model: 25,017,604 parameters. Dataset accuracy, clinical performance and publication novelty remain unvalidated.
 
----
+## Attribution
 
-# HSNet-PD
-
-HSNet-PD is a binary polyp-segmentation research model built on the four-stage
-PVTv2-B2 encoder used by [HSNet](https://github.com/baiboat/HSNet). It adds two
-independently switchable decoder components.
-
-| Component | Implementation | Ablation |
-| --- | --- | --- |
-| Pyramid fusion | At each of three decoder stages, resize deeper context to the skip resolution, predict a spatially varying per-channel gate from both inputs, and refine their sum with a depthwise-separable residual block. | `adaptive_fusion=False` uses plain addition with the same refinement block. |
-| Detail refinement | Subtract the shallow feature's local average, then combine that residual with the finest decoder feature and its raw logit to learn a logit correction. | `detail_refinement=False` removes the correction branch. |
-
-## Setup and CPU check
-
-Run from the directory containing this README. Install a matching PyTorch and
-torchvision pair for your device, then install timm and clone the upstream code.
-
-```sh
-python -m pip install torch torchvision
-python -m pip install timm==0.6.13
-git clone https://github.com/baiboat/HSNet.git upstream-hsnet
-git -C upstream-hsnet checkout 9d3986a8ada19314bdf6884fed3690ddc0b987ec
-PYTHONPATH="$PWD/upstream-hsnet" python smoke_test.py
-```
-
-The CPU check exercises all four ablations with the real encoder on
-65 × 97 input, checks the four output shapes, and verifies gradient flow.
-The full configuration has 25,029,829 trainable parameters at width 64.
-
-## Training and inference
-
-`HSNetPD()` starts with random initialization. Pass
-`pretrained="pretrained_pth/pvt_v2_b2.pth"` to load a flat PVTv2-B2 backbone
-state dictionary. Use RGB images with both spatial dimensions at least 32.
-
-The forward pass returns four one-channel logits at input resolution, ordered
-from finest to coarsest. For a like-for-like comparison, reuse the upstream
-four-head structure loss and the upstream sum of logits at inference.
-
-To use the upstream scripts locally, copy `hsnet_pd.py` next to
-`Train.py` and `Test.py`. In both scripts replace the HSNet import with
-`from hsnet_pd import HSNetPD`. In `Train.py` construct the model with
-`HSNetPD(pretrained="./pretrained_pth/pvt_v2_b2.pth").cuda()` and set a
-separate `--train_save` directory with a trailing slash. In `Test.py`
-construct it with `HSNetPD()` and pass the new model's checkpoint via
-`--pth_path`. Use the same ablation settings for training and checkpoint
-loading. Full upstream HSNet checkpoints have a different decoder layout.
-
-Use the same data split, backbone initialization, augmentation, loss and
-evaluation settings for the original HSNet baseline and all four HSNet-PD
-configurations. Use a separate validation split for checkpoint selection and
-reserve held-out test sets for final evaluation. The CPU check measures
-implementation correctness; benchmark measurements require dataset training.
-
-## Upstream attribution
-
-Wenchao Zhang, Chong Fu, Yu Zheng, Fangyuan Zhang, Yanli Zhao and Chiu-Wing
-Sham. “HSNet: A Hybrid Semantic Network for Polyp Segmentation.”
-*Computers in Biology and Medicine*, 150, 106173 (2022).
-
-This extension contains the new decoder and tests. The upstream encoder is
-loaded from a separate local checkout and remains subject to the upstream
-research and education use terms.
+Encoder and training framework originate from [baiboat/HSNet](https://github.com/baiboat/HSNet), Zhang et al., *Computers in Biology and Medicine* 150 (2022), 106173. Upstream code is subject to its research/education-use terms in HSNet/README.md. State-space recurrence is a standard diagonal linear state-space formulation; no claim of originating the SSM mechanism is made.
