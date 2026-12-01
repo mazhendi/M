@@ -134,8 +134,50 @@ class BidirectionalDifferenceFusion(nn.Module):
         return self.fuse(torch.cat((shallow, deep), dim=1))
 
 
+class SpatialConditionedMLP(nn.Module):
+    """R2 C branch: own features and signed difference, then spatial channel MLP."""
+    def __init__(self, width):
+        super().__init__()
+        self.condition = nn.Conv2d(2 * width, width, 1)
+        self.norm = nn.LayerNorm(width)
+        self.expand = nn.Linear(width, 2 * width)
+        self.activation = nn.GELU()
+        self.spatial = nn.Conv2d(2 * width, 2 * width, 3, padding=1, groups=2 * width)
+        self.compress = nn.Linear(2 * width, width)
+        self.layer_scale = nn.Parameter(torch.full((width,), 1e-3))
+
+    def forward(self, feature, difference):
+        conditioned = self.condition(torch.cat((feature, difference), dim=1))
+        tokens = self.norm(conditioned.permute(0, 2, 3, 1))
+        expanded = self.activation(self.expand(tokens)).permute(0, 3, 1, 2)
+        spatial = self.spatial(expanded).permute(0, 2, 3, 1)
+        return (self.compress(spatial) * self.layer_scale).permute(0, 3, 1, 2)
+
+
+class SpatialConditionedFusion(nn.Module):
+    """R2: symmetric content-conditioned spatial MLP residual corrections."""
+    def __init__(self, width, enabled=True):
+        super().__init__()
+        self.enabled = enabled
+        self.shallow_projection = nn.Conv2d(width, width, 1)
+        self.deep_projection = nn.Conv2d(width, width, 1)
+        self.shallow_mlp = SpatialConditionedMLP(width) if enabled else None
+        self.deep_mlp = SpatialConditionedMLP(width) if enabled else None
+        self.fuse = conv_norm(2 * width, width, 3)
+
+    def forward(self, shallow, deep):
+        shallow = self.shallow_projection(shallow)
+        deep = self.deep_projection(resize(deep, shallow.shape[-2:]))
+        if self.enabled:
+            difference = shallow - deep
+            corrected_shallow = shallow + self.shallow_mlp(shallow, difference)
+            corrected_deep = deep + self.deep_mlp(deep, -difference)
+            return self.fuse(torch.cat((corrected_shallow, corrected_deep), dim=1))
+        return self.fuse(torch.cat((shallow, deep), dim=1))
+
+
 class Decoder(nn.Module):
-    def __init__(self, width, use_a=True, use_b=True, use_c=True):
+    def __init__(self, width, use_a=True, use_b=True, use_c=True, fusion_variant="v3"):
         super().__init__()
         self.projections = nn.ModuleList(
             conv_norm(channels, width) for channels in (64, 128, 320, 512)
@@ -145,7 +187,8 @@ class Decoder(nn.Module):
             SemanticStructureEnhancement(width) if use_a else nn.Identity()
             for _ in range(3)
         )
-        self.fusion = nn.ModuleList(BidirectionalDifferenceFusion(width, use_c) for _ in range(3))
+        fusion_class = {"v3": BidirectionalDifferenceFusion, "r2": SpatialConditionedFusion}[fusion_variant]
+        self.fusion = nn.ModuleList(fusion_class(width, use_c) for _ in range(3))
         self.use_a = use_a
         self.use_c = use_c
 
@@ -167,10 +210,12 @@ class HSNet(nn.Module):
     Backbone weights use the upstream flat PVTv2-B2 state dictionary.
     """
     def __init__(self, channel=32, pretrained="./pretrained_pth/pvt_v2_b2.pth",
-                 use_a=True, use_b=True, use_c=True):
+                 use_a=True, use_b=True, use_c=True, fusion_variant="v3"):
         super().__init__()
         if channel < 8 or channel % 8:
             raise ValueError("channel must be a positive multiple of 8")
+        if fusion_variant not in {"v3", "r2"}:
+            raise ValueError("fusion_variant must be 'v3' or 'r2'")
         self.backbone = pvt_v2_b2()
         if pretrained is not None and os.path.isfile(pretrained):
             weights = torch.load(pretrained, map_location="cpu", weights_only=True)
@@ -179,11 +224,12 @@ class HSNet(nn.Module):
             self.backbone.load_state_dict(weights, strict=True)
         elif pretrained is not None:
             warnings.warn("Backbone checkpoint absent; using random initialization.", stacklevel=2)
-        self.decoder = Decoder(channel, use_a, use_b, use_c)
+        self.decoder = Decoder(channel, use_a, use_b, use_c, fusion_variant)
         self.heads = nn.ModuleList(nn.Conv2d(channel, 1, 1) for _ in range(4))
 
     def forward(self, image):
         decoded = self.decoder(self.backbone(image))
         return tuple(resize(head(feature), image.shape[-2:])
                      for head, feature in zip(self.heads, decoded))
+
 
