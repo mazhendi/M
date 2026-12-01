@@ -1,3 +1,5 @@
+R2 update: signed differences have been removed. Upper/lower conditioning inputs are [shallow, deep] and [deep, shallow]. Both residual corrections are computed from the same original projected inputs. Select with fusion_variant='r2'. Previous signed-difference R2 weights have matching shapes but different semantics; retrain for comparison. Default v3 remains the original signed-difference baseline.
+
 ## R1 / R2 controlled experiments
 
 Default `HSNet()` remains the v3 model. Existing v3 state dictionaries keep identical keys and computation.
@@ -9,7 +11,7 @@ Default `HSNet()` remains the v3 model. Existing v3 state dictionaries keep iden
 | R2 | 32 | r2 | Replace C only with content-conditioned spatial MLP |
 | R3 (optional) | 64 | r2 | Combine only after R1/R2 results |
 
-R2 C conditions each branch on its own feature and the signed cross-layer difference via a 1×1 projection, then LN, Linear expansion, GELU, depthwise 3×3 convolution, Linear compression and LayerScale (0.001). Original branch projections, final fusion, A, official Mamba B, four heads and equal losses stay the same. This tests the combined C change; separate internal ablations are needed if it works.
+R2 C conditions each branch on its own feature and the other layer's projected feature via a 1×1 projection, then LN, Linear expansion, GELU, depthwise 3×3 convolution, Linear compression and LayerScale (0.001). Original branch projections, final fusion, A, official Mamba B, four heads and equal losses stay the same. This tests the combined C change (direct cross-layer conditioning plus spatial MLP); separate internal ablations are needed if it works.
 
 From `HSNet/`, select the following flags in your established v3 training runner:
 
