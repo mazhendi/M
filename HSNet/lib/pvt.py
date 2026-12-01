@@ -1,10 +1,9 @@
-"""HSNet ABC redesign: structure enhancement, multi-scale linear SSM and difference MLP.
+"""HSNet ABC redesign: structure enhancement, multi-scale official Mamba and difference MLP.
 
-PVTv2-B2 backbone from upstream HSNet. B uses fixed, globally learned linear
-state-space parameters, independent of input and sequence position.
+PVTv2-B2 backbone from upstream HSNet. B uses the official mamba_ssm.Mamba
+implementation with input-dependent selective state-space parameters and CUDA scan.
 Four raw logits use equal-sum inference and four independent structure losses.
 """
-import math
 import os
 import warnings
 
@@ -58,52 +57,21 @@ class SemanticStructureEnhancement(nn.Module):
         ))
 
 
-class LinearStateSpace(nn.Module):
-    """Single raster-order linear SSM, globally learned input-independent parameters.
-
-    A is negative diagonal; zero-order-hold discretization uses one learned,
-    input-independent positive step per channel. State is reset for each image.
-    """
-    def __init__(self, width, state_size=8):
-        super().__init__()
-        self.input_projection = nn.Linear(width, 2 * width)
-        self.sequence_conv = nn.Conv1d(width, width, 3, padding=2, groups=width)
-        self.a_log = nn.Parameter(torch.arange(1, state_size + 1).float().log().repeat(width, 1))
-        self.log_step = nn.Parameter(torch.full((width,), -3.0))
-        self.input_state = nn.Parameter(torch.randn(width, state_size) / state_size ** 0.5)
-        self.output_state = nn.Parameter(torch.randn(width, state_size) / state_size ** 0.5)
-        self.skip = nn.Parameter(torch.ones(width))
-        self.output_projection = nn.Linear(width, width)
-
-    def forward(self, tokens):
-        source_dtype = tokens.dtype
-        value, gate = self.input_projection(tokens).chunk(2, dim=-1)
-        length = tokens.shape[1]
-        value = F.silu(self.sequence_conv(value.transpose(1, 2))[..., :length].transpose(1, 2))
-        value = value.float()
-        transition = -self.a_log.float().exp()
-        step = F.softplus(self.log_step.float())[:, None]
-        discrete_a = (step * transition).exp()
-        discrete_b = torch.expm1(step * transition) / transition * self.input_state.float()
-        state = value.new_zeros(value.shape[0], value.shape[-1], transition.shape[-1])
-        outputs = []
-        for index in range(length):
-            state = discrete_a * state + discrete_b * value[:, index, :, None]
-            outputs.append(
-                (state * self.output_state.float()).sum(-1)
-                + self.skip.float() * value[:, index]
-            )
-        result = torch.stack(outputs, dim=1) * F.silu(gate.float())
-        return self.output_projection(result.to(source_dtype))
-
-
 class StateSpaceScaleBranch(nn.Module):
     def __init__(self, width, dilation):
         super().__init__()
         self.spatial = nn.Conv2d(width, width, 3, padding=dilation,
                                  dilation=dilation, groups=width)
         self.norm = nn.LayerNorm(width)
-        self.ssm = LinearStateSpace(width)
+        try:
+            from mamba_ssm import Mamba
+        except ImportError as error:
+            raise ImportError(
+                "Module B requires official mamba-ssm with its CUDA extensions. "
+                "Install mamba-ssm in a compatible CUDA/PyTorch environment, "
+                "or set use_b=False for a CPU ablation."
+            ) from error
+        self.ssm = Mamba(d_model=width, d_state=16, d_conv=4, expand=2)
         self.project = nn.Conv2d(width, width, 1)
 
     def forward(self, feature):
@@ -114,8 +82,8 @@ class StateSpaceScaleBranch(nn.Module):
         return self.project(restored)
 
 
-class MultiScaleStateSpace(nn.Module):
-    """B: symmetric dilation-1/3 branches with independent conventional SSMs."""
+class MultiScaleMamba(nn.Module):
+    """B: symmetric dilation-1/3 branches with independent official Mamba blocks."""
     def __init__(self, width):
         super().__init__()
         self.project = nn.Conv2d(width, width, 1)
@@ -172,7 +140,7 @@ class Decoder(nn.Module):
         self.projections = nn.ModuleList(
             conv_norm(channels, width) for channels in (64, 128, 320, 512)
         )
-        self.regional = MultiScaleStateSpace(width) if use_b else nn.Identity()
+        self.regional = MultiScaleMamba(width) if use_b else nn.Identity()
         self.structure = nn.ModuleList(
             SemanticStructureEnhancement(width) if use_a else nn.Identity()
             for _ in range(3)
@@ -218,3 +186,4 @@ class HSNet(nn.Module):
         decoded = self.decoder(self.backbone(image))
         return tuple(resize(head(feature), image.shape[-2:])
                      for head, feature in zip(self.heads, decoded))
+
