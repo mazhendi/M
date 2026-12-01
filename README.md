@@ -1,5 +1,3 @@
-R2 update: signed differences have been removed. Upper/lower conditioning inputs are [shallow, deep] and [deep, shallow]. Both residual corrections are computed from the same original projected inputs. Select with fusion_variant='r2'. Previous signed-difference R2 weights have matching shapes but different semantics; retrain for comparison. Default v3 remains the original signed-difference baseline.
-
 ## R1 / R2 controlled experiments
 
 Default `HSNet()` remains the v3 model. Existing v3 state dictionaries keep identical keys and computation.
@@ -8,10 +6,10 @@ Default `HSNet()` remains the v3 model. Existing v3 state dictionaries keep iden
 | --- | --- | --- | --- |
 | R0 / v3 | 32 | v3 | Existing baseline |
 | R1 | 64 | v3 | Increase common decoder width only |
-| R2 | 32 | r2 | Replace C only with content-conditioned spatial MLP |
+| R2 | 32 | r2 | Replace C only with dual-branch spatial MLP |
 | R3 (optional) | 64 | r2 | Combine only after R1/R2 results |
 
-R2 C conditions each branch on its own feature and the other layer's projected feature via a 1×1 projection, then LN, Linear expansion, GELU, depthwise 3×3 convolution, Linear compression and LayerScale (0.001). Original branch projections, final fusion, A, official Mamba B, four heads and equal losses stay the same. This tests the combined C change (direct cross-layer conditioning plus spatial MLP); separate internal ablations are needed if it works.
+R2 C processes projected shallow and resized deep features independently through LN → Linear(C,2C) → GELU → DWConv3×3 → Linear(2C,C) → LayerScale(0.001). Each correction is added to its own projected input. Corrected branches concatenate and fuse through Conv3×3–GN–GELU. There are no differences, conditioning concatenations or cross-modulation parameters in R2 C. A, official Mamba B, four heads and equal losses retain their existing paths. Earlier R2 checkpoints contain condition-projection parameters and are incompatible with this revised R2; retrain it. Default v3 remains the signed-difference baseline.
 
 From `HSNet/`, select the following flags in your established v3 training runner:
 
