@@ -14,7 +14,7 @@ import matplotlib.pyplot as plt
 
 def structure_loss(pred, mask):
     weit = 1 + 5 * torch.abs(F.avg_pool2d(mask, kernel_size=31, stride=1, padding=15) - mask)
-    wbce = F.binary_cross_entropy_with_logits(pred, mask, reduce='none')
+    wbce = F.binary_cross_entropy_with_logits(pred, mask, reduction='none')
     wbce = (weit * wbce).sum(dim=(2, 3)) / weit.sum(dim=(2, 3))
 
     pred = torch.sigmoid(pred)
@@ -148,6 +148,8 @@ if __name__ == '__main__':
     model_name = 'PolypPVT'
     ###############################################
     parser = argparse.ArgumentParser()
+    parser.add_argument('--channel', type=int, default=32)
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2'], default='v3')
 
     parser.add_argument('--epoch', type=int,
                         default=100, help='epoch number')
@@ -194,7 +196,7 @@ if __name__ == '__main__':
 
     # ---- build models ----
     # torch.cuda.set_device(0)  # set your gpu device
-    model = HSNet().cuda()
+    model = HSNet(channel=opt.channel, fusion_variant=opt.fusion_variant).cuda()
 
     best = 0
 
@@ -225,3 +227,4 @@ if __name__ == '__main__':
         train(train_loader, model, optimizer, epoch, opt.test_path)
     # plot the eval.png in the training stage
     # plot_train(dict_plot, name)
+
