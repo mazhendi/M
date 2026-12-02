@@ -248,8 +248,19 @@ class HSNet(nn.Module):
     Backbone weights use the upstream flat PVTv2-B2 state dictionary.
     """
     def __init__(self, channel=32, pretrained="./pretrained_pth/pvt_v2_b2.pth",
-                 use_a=True, use_b=True, use_c=True, fusion_variant="v3"):
+                 use_a=True, use_b=True, use_c=True, fusion_variant="v3",
+                 replace_csa=True, replace_hsc=True, msp=False):
         super().__init__()
+        if fusion_variant in {"hsnet_replace", "hsnet_reference"}:
+            from lib.hsnet_replace import NativeHSNet
+            reference = fusion_variant == "hsnet_reference"
+            self.native = NativeHSNet(pretrained=pretrained,
+                replace_csa=False if reference else replace_csa,
+                replace_hsc=False if reference else replace_hsc,
+                msp=True if reference else msp)
+            self.coarse_fine = False
+            self.final_only = not self.native.msp
+            return
         if channel < 8 or channel % 8:
             raise ValueError("channel must be a positive multiple of 8")
         if fusion_variant not in {"v3", "r2", "msmlp", "abc_cf", "abc_cf_p2", "simple_c", "abc_progressive"}:
@@ -274,6 +285,8 @@ class HSNet(nn.Module):
             self.heads = nn.ModuleList(nn.Conv2d(channel, 1, 1) for _ in range(4))
 
     def forward(self, image):
+        if hasattr(self, "native"):
+            return self.native(image)
         decoded = self.decoder(self.backbone(image))
         if self.coarse_fine:
             return tuple(resize(logit, image.shape[-2:]) for logit in decoded)
