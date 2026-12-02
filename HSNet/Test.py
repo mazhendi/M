@@ -60,6 +60,3 @@ if __name__ == '__main__':
                 os.makedirs(destination, exist_ok=True)
                 cv2.imwrite(os.path.join(destination, name), res * 255)
         print(_data_name, 'Finish!')
-
-
-
