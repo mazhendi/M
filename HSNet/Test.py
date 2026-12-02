@@ -9,7 +9,7 @@ import cv2
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--channel', type=int, default=32)
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp'], default='v3')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf'], default='v3')
     parser.add_argument('--testsize', type=int, default=352, help='testing size')
     parser.add_argument('--pth_path', type=str, default='./model_pth/HSNet.pth')
     parser.add_argument('--result_path', default='./result_map/PolypPVT/')
@@ -36,10 +36,12 @@ if __name__ == '__main__':
             gt = np.asarray(gt, np.float32)
             gt /= (gt.max() + 1e-8)
             image = image.cuda()
-            P1,P2,P3,P4 = model(image)
-            res = F.upsample(P1+P2+P3+P4, size=gt.shape, mode='bilinear', align_corners=False)
+            outputs = model(image)
+            logits = outputs[0] if len(outputs) == 2 else sum(outputs)
+            res = F.upsample(logits, size=gt.shape, mode='bilinear', align_corners=False)
             res = res.sigmoid().data.cpu().numpy().squeeze()
             res = (res - res.min()) / (res.max() - res.min() + 1e-8)
             cv2.imwrite(save_path+name, res*255)
         print(_data_name, 'Finish!')
+
 
