@@ -9,7 +9,7 @@ import cv2
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--channel', type=int, default=32)
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2'], default='v3')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp'], default='v3')
     parser.add_argument('--testsize', type=int, default=352, help='testing size')
     parser.add_argument('--pth_path', type=str, default='./model_pth/HSNet.pth')
     parser.add_argument('--result_path', default='./result_map/PolypPVT/')
