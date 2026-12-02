@@ -6,6 +6,7 @@ from lib.pvt import HSNet
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--variant', choices=['abc_cf', 'abc_cf_p2'], default='abc_cf')
     parser.add_argument('--device', choices=['cpu', 'cuda'], default='cuda')
     parser.add_argument('--size', type=int, default=352)
     parser.add_argument('--channel', type=int, default=32)
@@ -17,7 +18,7 @@ def main():
         raise RuntimeError('CUDA is unavailable; CPU mode explicitly disables module B.')
     torch.manual_seed(17)
     model = HSNet(channel=args.channel, pretrained=None,
-                  fusion_variant='abc_cf', use_b=full_b).to(args.device)
+                  fusion_variant=args.variant, use_b=full_b).to(args.device)
     model.train()
     x = torch.randn(1, 3, args.size, args.size, device=args.device)
     final, coarse = model(x)
@@ -39,3 +40,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
