@@ -1,3 +1,32 @@
+## New C option: msmlp
+
+Select `fusion_variant="msmlp"` for the two-input multi-scale spatial MLP module.
+
+1. Project shallow and resized deep inputs independently to C channels.
+2. Concatenate, then Conv1×1 (2C→C) to form joint feature U.
+3. Apply three independent branches to U, each LN → Linear(C,2C) → GELU → DWConv3×3 → Linear(2C,C). Dilations and padding are 1, 2, and 3. All branches preserve H×W.
+4. Concatenate branch outputs, Conv1×1 (3C→C) → GN → GELU.
+5. Apply one channel-wise LayerScale initialized at 0.001 and add U.
+
+The outer interface remains two inputs and one output. There are no signed differences, cross modulation, extra external feature inputs, or scale-selection gates in this C. It is repeated at the three existing decoder levels. A, official Mamba B, four prediction heads, equal deep supervision and no-MSP inference retain their existing computation.
+
+```python
+model = HSNet(channel=32, fusion_variant="msmlp")
+```
+
+From HSNet/, using the same training protocol as your v3 run:
+
+```sh
+python Train.py --channel 32 --fusion_variant msmlp --batchsize 16 --train_save ./model_pth/MSMLP/
+python Test.py --channel 32 --fusion_variant msmlp --pth_path ./model_pth/MSMLP/PolypPVT.pth --result_path ./result_map/MSMLP/
+```
+
+Default remains v3, and r2 remains the earlier independent dual-branch C. Model/CLI choices support v3, r2 and msmlp. New msmlp decoder checkpoints require retraining; use matching flags when loading them.
+
+Validation: previous v3/r2 strict state-dictionary loading and exact CPU outputs are preserved. The new C passed forward/backward at widths 32 and 64, including gradients through both inputs and all three dilation branches, enabled/disabled behavior, full-model four-output backward and strict reload, plus 352/448 inference. Full-model CPU checks explicitly disabled official CUDA Mamba B. Full CUDA Mamba training, throughput/memory and six-metric dataset evaluation remain pending. No accuracy improvement is claimed.
+
+---
+
 ## R1 / R2 controlled experiments
 
 Default `HSNet()` remains the v3 model. Existing v3 state dictionaries keep identical keys and computation.
