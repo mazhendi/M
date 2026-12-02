@@ -149,7 +149,7 @@ if __name__ == '__main__':
     ###############################################
     parser = argparse.ArgumentParser()
     parser.add_argument('--channel', type=int, default=32)
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2'], default='v3')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp'], default='v3')
 
     parser.add_argument('--epoch', type=int,
                         default=100, help='epoch number')
