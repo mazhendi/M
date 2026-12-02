@@ -1,3 +1,41 @@
+## Candidate framework: abc_cf (ABC redesign)
+
+This is an implemented experimental architecture, not a validated accuracy improvement.
+Select it explicitly; the default remains v3 and legacy checkpoint keys are unchanged.
+
+### Actual computation graph
+
+- PVTv2-B2 features E1/E2/E3/E4 at 1/4, 1/8, 1/16, 1/32; independent Conv1x1-GN-GELU projections to channel (default 32).
+- A (LocalStructureEncoding) on projected E1 only: parallel DW3-GELU-DW3 and DW1x5-GELU-DW5x1; concat, Conv1x1, channel LayerScale(0.001), add original E1.
+- B (CrossScaleContextExchange) twice, with independent weights: first E2/E3, then updated E3/E4. Within each B the update is synchronous: fine receives resized coarse, coarse receives adaptive-average-pooled fine, each concatenated with its own original feature then Conv1x1. Each stream then uses LN -> official Mamba-1 -> Conv1x1 and adds its original input. Mamba uses row-major tokens, d_state=16, d_conv=4, expand=2. There are four independent official Mamba instances in total. No serial arrow between the two fusion boxes (the generated candidate figure had this error).
+- Resize updated E3 and E4 to E2 resolution; concatenate the three semantic features; Conv3x3-GN-GELU produces region feature R at 1/8. Conv1x1 produces coarse logits.
+- C (MultiSourceDetailReconstruction) at 1/4: concatenate A output, resized R, and resized RAW coarse logits (2C+1 channels); Conv1x1 -> Z. Parallel detail path DW3-Conv1x1 and context path LN-Linear(C,2C)-GELU-DW3-Linear(2C,C). Concat -> Conv1x1 -> residual logit head. Add resized coarse logits. Abstract correction boxes in the figure are tensors, not extra undefined operators. No prediction masking or cross modulation. The coarse logit is both a feature-conditioning input and a direct output bypass.
+- Return exactly (final_logits, coarse_logits), both resized to input HxW. No MSP, no four-output summation for this variant.
+
+### Train and infer
+
+From HSNet/:
+
+```sh
+python Train.py --fusion_variant abc_cf --channel 32 --batchsize 16 --aux_weight 0.4 --train_save ./model_pth/ABC_CF/
+python Test.py --fusion_variant abc_cf --channel 32 --pth_path ./model_pth/ABC_CF/PolypPVT.pth --result_path ./result_map/ABC_CF/
+python check_abc_cf.py --device cuda --size 352
+```
+
+Training uses structure_loss(final) + aux_weight * structure_loss(coarse). The default 0.4 is a tunable experimental choice, not a measured optimum. Test.py and Train.py evaluation use final logits ONLY for abc_cf; legacy variants retain the previous four-logit sum. Existing external runners must replace four-output unpacking and update their loss/inference accordingly. This framework changes topology and supervision together; compare intermediate ablations before attributing gains to any one module. New checkpoints require retraining and matching flags.
+
+The existing training loop and model-selection behavior are retained. Use an independently held-out validation split at test_path/test; the script still logs the five benchmark datasets each epoch. Do not use benchmark test results for tuning. Run the baseline under the same split, seed, augmentation and training budget for comparison.
+
+### Validation and ablations
+
+CPU checks passed: B fine/coarse routing on odd shapes with Mamba explicitly disabled inside an isolated cell; A/C widths 32/64 and input/parameter gradients; C disabled returns resized coarse logits; full abc_cf with B disabled backward, strict state reload, and 352/448 output shapes; exact legacy v3/r2/msmlp output equality and strict checkpoint loading with B disabled. Python compilation passed. This environment has no CUDA; four official Mamba streams, full GPU backward, mixed precision, speed, memory and dataset metrics remain unverified. check_abc_cf.py provides a real CUDA forward/backward check without replacing Mamba.
+
+Python ablations: use_a=False bypasses A; use_b=False bypasses both exchanges entirely and needs no Mamba; use_c=False returns coarse logits as final (A is also bypassed). CrossScaleContextExchange(use_mamba=False) is an explicit isolated exchange-only ablation, not a silent production fallback.
+
+The components use established convolution, residual, Mamba and fusion mechanisms. No independent novelty or publication suitability is established by implementation. Earlier generated diagrams are conceptual; this computation description and code define the implemented variant.
+
+---
+
 ## New C option: msmlp
 
 Select `fusion_variant="msmlp"` for the two-input multi-scale spatial MLP module.
