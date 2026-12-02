@@ -13,6 +13,8 @@ from torch import nn
 from torch.nn import functional as F
 
 from lib.pvtv2 import pvt_v2_b2
+from lib.simple_c import CrossLevelFusion
+from lib.abc_progressive import ProgressiveABCDecoder
 
 
 def resize(feature, size):
@@ -220,6 +222,7 @@ class Decoder(nn.Module):
         )
         fusion_class = {
             "v3": BidirectionalDifferenceFusion,
+            "simple_c": CrossLevelFusion,
             "r2": DualBranchSpatialMLPFusion,
             "msmlp": MultiScaleSpatialMLPFusion,
         }[fusion_variant]
@@ -249,8 +252,8 @@ class HSNet(nn.Module):
         super().__init__()
         if channel < 8 or channel % 8:
             raise ValueError("channel must be a positive multiple of 8")
-        if fusion_variant not in {"v3", "r2", "msmlp", "abc_cf", "abc_cf_p2"}:
-            raise ValueError("fusion_variant must be v3, r2, msmlp, abc_cf, or abc_cf_p2")
+        if fusion_variant not in {"v3", "r2", "msmlp", "abc_cf", "abc_cf_p2", "simple_c", "abc_progressive"}:
+            raise ValueError("fusion_variant must be v3, r2, msmlp, abc_cf, abc_cf_p2, simple_c, or abc_progressive")
         self.backbone = pvt_v2_b2()
         if pretrained is not None and os.path.isfile(pretrained):
             weights = torch.load(pretrained, map_location="cpu", weights_only=True)
@@ -259,12 +262,15 @@ class HSNet(nn.Module):
             self.backbone.load_state_dict(weights, strict=True)
         elif pretrained is not None:
             warnings.warn("Backbone checkpoint absent; using random initialization.", stacklevel=2)
+        self.final_only = fusion_variant in {"simple_c", "abc_progressive"}
         self.coarse_fine = fusion_variant in {"abc_cf", "abc_cf_p2"}
         if self.coarse_fine:
             self.decoder = CoarseFineDecoder(
                 channel, use_a, use_b, use_c, progressive=fusion_variant == "abc_cf_p2")
         else:
-            self.decoder = Decoder(channel, use_a, use_b, use_c, fusion_variant)
+            self.decoder = (ProgressiveABCDecoder(channel, use_a, use_b, use_c)
+                            if fusion_variant == "abc_progressive" else
+                            Decoder(channel, use_a, use_b, use_c, fusion_variant))
             self.heads = nn.ModuleList(nn.Conv2d(channel, 1, 1) for _ in range(4))
 
     def forward(self, image):
