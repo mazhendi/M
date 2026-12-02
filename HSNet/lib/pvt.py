@@ -407,4 +407,3 @@ class CoarseFineDecoder(nn.Module):
         refined = self.mid_refine(f2, region, coarse) if self.progressive else coarse
         final = self.refine(self.structure(f1), region, refined)
         return final, coarse
-
