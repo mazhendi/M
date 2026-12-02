@@ -249,8 +249,8 @@ class HSNet(nn.Module):
         super().__init__()
         if channel < 8 or channel % 8:
             raise ValueError("channel must be a positive multiple of 8")
-        if fusion_variant not in {"v3", "r2", "msmlp", "abc_cf"}:
-            raise ValueError("fusion_variant must be v3, r2, msmlp, or abc_cf")
+        if fusion_variant not in {"v3", "r2", "msmlp", "abc_cf", "abc_cf_p2"}:
+            raise ValueError("fusion_variant must be v3, r2, msmlp, abc_cf, or abc_cf_p2")
         self.backbone = pvt_v2_b2()
         if pretrained is not None and os.path.isfile(pretrained):
             weights = torch.load(pretrained, map_location="cpu", weights_only=True)
@@ -259,9 +259,10 @@ class HSNet(nn.Module):
             self.backbone.load_state_dict(weights, strict=True)
         elif pretrained is not None:
             warnings.warn("Backbone checkpoint absent; using random initialization.", stacklevel=2)
-        self.coarse_fine = fusion_variant == "abc_cf"
+        self.coarse_fine = fusion_variant in {"abc_cf", "abc_cf_p2"}
         if self.coarse_fine:
-            self.decoder = CoarseFineDecoder(channel, use_a, use_b, use_c)
+            self.decoder = CoarseFineDecoder(
+                channel, use_a, use_b, use_c, progressive=fusion_variant == "abc_cf_p2")
         else:
             self.decoder = Decoder(channel, use_a, use_b, use_c, fusion_variant)
             self.heads = nn.ModuleList(nn.Conv2d(channel, 1, 1) for _ in range(4))
@@ -372,7 +373,7 @@ class CoarseFineDecoder(nn.Module):
     Outputs (final, coarse), independently supervised; final only at inference.
     use_b=False bypasses the entire B exchanges (no Mamba dependency).
     """
-    def __init__(self, width, use_a=True, use_b=True, use_c=True):
+    def __init__(self, width, use_a=True, use_b=True, use_c=True, progressive=False):
         super().__init__()
         self.projections = nn.ModuleList(conv_norm(c, width) for c in (64, 128, 320, 512))
         self.structure = LocalStructureEncoding(width) if use_a and use_c else nn.Identity()
@@ -380,6 +381,11 @@ class CoarseFineDecoder(nn.Module):
         self.aggregate = conv_norm(3 * width, width, 3)
         self.coarse_head = nn.Conv2d(width, 1, 1)
         self.refine = MultiSourceDetailReconstruction(width, use_c)
+        self.progressive = progressive
+        # P2 changes only the recovery path. A, B, aggregation, auxiliary head,
+        # two-output API and loss weighting retain the abc_cf definitions.
+        if progressive:
+            self.mid_refine = MultiSourceDetailReconstruction(width, use_c)
 
     def forward(self, features):
         f1, f2, f3, f4 = [p(x) for p, x in zip(self.projections, features)]
@@ -388,5 +394,11 @@ class CoarseFineDecoder(nn.Module):
             f3, f4 = self.exchanges[1](f3, f4)
         region = self.aggregate(torch.cat((f2, resize(f3, f2.shape[-2:]), resize(f4, f2.shape[-2:])), 1))
         coarse = self.coarse_head(region)
-        final = self.refine(self.structure(f1), region, coarse)
+        if self.progressive and not self.refine.enabled:
+            # Exact no-C ablation: avoid an extra interpolation via 1/4,
+            # which would otherwise change the returned coarse prediction.
+            return coarse, coarse
+        refined = self.mid_refine(f2, region, coarse) if self.progressive else coarse
+        final = self.refine(self.structure(f1), region, refined)
         return final, coarse
+
