@@ -40,9 +40,10 @@ def test(model, path, dataset):
         gt /= (gt.max() + 1e-8)
         image = image.cuda()
 
-        res, res1, res2, res3  = model(image)
+        outputs = model(image)
+        logits = outputs[0] if len(outputs) == 2 else sum(outputs)
         # eval Dice
-        res = F.upsample(res + res1 + res2 + res3 , size=gt.shape, mode='bilinear', align_corners=False)
+        res = F.upsample(logits, size=gt.shape, mode='bilinear', align_corners=False)
         res = res.sigmoid().data.cpu().numpy().squeeze()
         res = (res - res.min()) / (res.max() - res.min() + 1e-8)
         input = res
@@ -79,21 +80,17 @@ def train(train_loader, model, optimizer, epoch, test_path):
                 images = F.upsample(images, size=(trainsize, trainsize), mode='bilinear', align_corners=True)
                 gts = F.upsample(gts, size=(trainsize, trainsize), mode='bilinear', align_corners=True)
             # ---- forward ----
-            P1, P2, P3, P4= model(images)
-
-            # ---- loss function ----
-            loss_P1 = structure_loss(P1, gts)
-            loss_P2 = structure_loss(P2, gts)
-            loss_P3 = structure_loss(P3, gts)
-            loss_P4 = structure_loss(P4, gts)
-            loss = loss_P1 + loss_P2 + loss_P3 + loss_P4
+            outputs = model(images)
+            losses = [structure_loss(pred, gts) for pred in outputs]
+            # abc_cf returns (final, coarse); legacy variants keep four equal losses.
+            loss = losses[0] + opt.aux_weight * losses[1] if len(outputs) == 2 else sum(losses)
             # ---- backward ----
             loss.backward()
             clip_gradient(optimizer, opt.clip)
             optimizer.step()
             # ---- recording loss ----
             if rate == 1:
-                loss_P2_record.update(loss_P4.data, opt.batchsize)
+                loss_P2_record.update(loss.detach(), images.shape[0])
         # ---- train visualization ----
         if i % 20 == 0 or i == total_step:
             print('{} Epoch [{:03d}/{:03d}], Step [{:04d}/{:04d}], '
@@ -148,8 +145,9 @@ if __name__ == '__main__':
     model_name = 'PolypPVT'
     ###############################################
     parser = argparse.ArgumentParser()
+    parser.add_argument('--aux_weight', type=float, default=0.4, help='abc_cf coarse auxiliary loss weight; experimental default')
     parser.add_argument('--channel', type=int, default=32)
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp'], default='v3')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf'], default='v3')
 
     parser.add_argument('--epoch', type=int,
                         default=100, help='epoch number')
@@ -227,4 +225,5 @@ if __name__ == '__main__':
         train(train_loader, model, optimizer, epoch, opt.test_path)
     # plot the eval.png in the training stage
     # plot_train(dict_plot, name)
+
 
