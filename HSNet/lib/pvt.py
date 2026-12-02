@@ -136,20 +136,23 @@ class BidirectionalDifferenceFusion(nn.Module):
 
 class SpatialMLP(nn.Module):
     """R2 branch: independent spatial channel MLP with LayerScale."""
-    def __init__(self, width):
+    def __init__(self, width, dilation=1, apply_layer_scale=True):
         super().__init__()
         self.norm = nn.LayerNorm(width)
         self.expand = nn.Linear(width, 2 * width)
         self.activation = nn.GELU()
-        self.spatial = nn.Conv2d(2 * width, 2 * width, 3, padding=1, groups=2 * width)
+        self.spatial = nn.Conv2d(2 * width, 2 * width, 3, padding=dilation, dilation=dilation, groups=2 * width)
         self.compress = nn.Linear(2 * width, width)
-        self.layer_scale = nn.Parameter(torch.full((width,), 1e-3))
+        self.layer_scale = nn.Parameter(torch.full((width,), 1e-3)) if apply_layer_scale else None
 
     def forward(self, feature):
         tokens = self.norm(feature.permute(0, 2, 3, 1))
         expanded = self.activation(self.expand(tokens)).permute(0, 3, 1, 2)
         spatial = self.spatial(expanded).permute(0, 2, 3, 1)
-        return (self.compress(spatial) * self.layer_scale).permute(0, 3, 1, 2)
+        correction = self.compress(spatial)
+        if self.layer_scale is not None:
+            correction = correction * self.layer_scale
+        return correction.permute(0, 3, 1, 2)
 
 
 class DualBranchSpatialMLPFusion(nn.Module):
@@ -173,6 +176,36 @@ class DualBranchSpatialMLPFusion(nn.Module):
         return self.fuse(torch.cat((shallow, deep), dim=1))
 
 
+class MultiScaleSpatialMLPFusion(nn.Module):
+    """Two-input C with three parallel dilation-1/2/3 spatial MLPs.
+
+    Joint feature U is the residual source. LayerScale is applied once, after
+    concatenating and fusing the three branch outputs, matching the module figure.
+    """
+    def __init__(self, width, enabled=True):
+        super().__init__()
+        self.enabled = enabled
+        self.shallow_projection = nn.Conv2d(width, width, 1)
+        self.deep_projection = nn.Conv2d(width, width, 1)
+        self.joint_projection = nn.Conv2d(2 * width, width, 1)
+        self.branches = nn.ModuleList(
+            SpatialMLP(width, dilation=dilation, apply_layer_scale=False)
+            for dilation in (1, 2, 3)
+        ) if enabled else nn.ModuleList()
+        self.fuse = conv_norm(3 * width, width) if enabled else nn.Identity()
+        self.layer_scale = nn.Parameter(torch.full((width,), 1e-3)) if enabled else None
+
+    def forward(self, shallow, deep):
+        shallow = self.shallow_projection(shallow)
+        deep = self.deep_projection(resize(deep, shallow.shape[-2:]))
+        joint = self.joint_projection(torch.cat((shallow, deep), dim=1))
+        if not self.enabled:
+            return joint
+        multi_scale = torch.cat([branch(joint) for branch in self.branches], dim=1)
+        correction = self.fuse(multi_scale)
+        return joint + self.layer_scale.view(1, -1, 1, 1) * correction
+
+
 class Decoder(nn.Module):
     def __init__(self, width, use_a=True, use_b=True, use_c=True, fusion_variant="v3"):
         super().__init__()
@@ -184,7 +217,11 @@ class Decoder(nn.Module):
             SemanticStructureEnhancement(width) if use_a else nn.Identity()
             for _ in range(3)
         )
-        fusion_class = {"v3": BidirectionalDifferenceFusion, "r2": DualBranchSpatialMLPFusion}[fusion_variant]
+        fusion_class = {
+            "v3": BidirectionalDifferenceFusion,
+            "r2": DualBranchSpatialMLPFusion,
+            "msmlp": MultiScaleSpatialMLPFusion,
+        }[fusion_variant]
         self.fusion = nn.ModuleList(fusion_class(width, use_c) for _ in range(3))
         self.use_a = use_a
         self.use_c = use_c
@@ -211,8 +248,8 @@ class HSNet(nn.Module):
         super().__init__()
         if channel < 8 or channel % 8:
             raise ValueError("channel must be a positive multiple of 8")
-        if fusion_variant not in {"v3", "r2"}:
-            raise ValueError("fusion_variant must be 'v3' or 'r2'")
+        if fusion_variant not in {"v3", "r2", "msmlp"}:
+            raise ValueError("fusion_variant must be v3, r2, or msmlp")
         self.backbone = pvt_v2_b2()
         if pretrained is not None and os.path.isfile(pretrained):
             weights = torch.load(pretrained, map_location="cpu", weights_only=True)
@@ -228,5 +265,6 @@ class HSNet(nn.Module):
         decoded = self.decoder(self.backbone(image))
         return tuple(resize(head(feature), image.shape[-2:])
                      for head, feature in zip(self.heads, decoded))
+
 
 
