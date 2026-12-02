@@ -226,6 +226,3 @@ if __name__ == '__main__':
         train(train_loader, model, optimizer, epoch, opt.test_path)
     # plot the eval.png in the training stage
     # plot_train(dict_plot, name)
-
-
-
