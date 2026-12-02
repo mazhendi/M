@@ -1,3 +1,39 @@
+## Recovery-path experiment: abc_cf_p2
+
+P2 is an opt-in hypothesis test, not a validated improvement. Existing abc_cf checkpoints and inference remain unchanged; default is still v3.
+
+P2 retains the abc_cf encoder, A, both official-Mamba B exchanges, semantic aggregation, coarse head, and final C. It adds one independent C at 1/8 before the final 1/4 C:
+
+- R = aggregate(updated E2, resized E3, resized E4), at 1/8.
+- P_coarse = coarse_head(R).
+- P_mid = C_mid(updated E2, R, P_coarse), at 1/8.
+- P_final = C_final(A(E1), R, P_mid), at 1/4.
+- Return (P_final, P_coarse), both resized to input dimensions. No third prediction head or extra loss is introduced. Loss stays main + 0.4 auxiliary by default; inference uses final only. C_mid has independent parameters and the same definition as C_final. This adds capacity as well as a recovery stage, so a matched-capacity control is needed before attributing results to staging.
+
+The hypothesis is that an intermediate correction before upsampling helps recovery. It may fail; it does not restore a full feature decoder or prove that C caused the abc_cf regression. A, B, width, learning rate and auxiliary weight should remain fixed in a comparison. P2 checkpoints require separate training. Do not overwrite a running abc_cf experiment or its outputs.
+
+### Diagnose existing abc_cf weights first (no retraining)
+
+From HSNet/:
+
+```sh
+python Test.py --fusion_variant abc_cf --channel 32 --output_head both --pth_path ./model_pth/ABC_CF/PolypPVT.pth --result_path ./result_map/ABC_CF_heads/
+```
+
+This writes final/DATASET/*.png and coarse/DATASET/*.png independently. Run the same six-metric evaluator separately on those two roots. output_head auto preserves the existing inference behavior; final/coarse exports a single selected head to the usual root; both makes the two subfolders. Explicit head choices require a two-output framework. Per-image normalization and saving convention retain the original pipeline. A lower final score identifies a possible harmful correction for that checkpoint, not a causal proof that the standalone C design is intrinsically bad.
+
+### Optional P2 experiment
+
+```sh
+python check_abc_cf.py --variant abc_cf_p2 --device cuda --size 352
+python Train.py --fusion_variant abc_cf_p2 --channel 32 --batchsize 16 --aux_weight 0.4 --train_save ./model_pth/ABC_CF_P2/
+python Test.py --fusion_variant abc_cf_p2 --channel 32 --output_head both --pth_path ./model_pth/ABC_CF_P2/PolypPVT.pth --result_path ./result_map/ABC_CF_P2_heads/
+```
+
+Validation: CPU width32/64 odd-size backward and strict reload, 352/448 shapes, disabled-C equivalence, plus exact old v3/r2/msmlp/abc_cf state-dictionary/output compatibility were checked with B explicitly disabled. Test.py both-head export was exercised using a mock dataset and model, checking ten separated maps across five datasets. Full official-Mamba CUDA, accuracy and efficiency remain pending. This code does not interrupt or resume your external training process.
+
+---
+
 ## Candidate framework: abc_cf (ABC redesign)
 
 This is an implemented experimental architecture, not a validated accuracy improvement.
