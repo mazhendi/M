@@ -42,7 +42,12 @@ def test(model, path, dataset):
         image = image.cuda()
 
         outputs = model(image)
-        logits = outputs[0] if len(outputs) == 2 or model.final_only else sum(outputs)
+        if opt.prediction_mode == 'final':
+            logits = outputs[0]
+        elif opt.prediction_mode == 'sum':
+            logits = sum(outputs)
+        else:
+            logits = outputs[0] if len(outputs) == 2 or model.final_only else sum(outputs)
         # eval Dice
         res = F.upsample(logits, size=gt.shape, mode='bilinear', align_corners=False)
         res = res.sigmoid().data.cpu().numpy().squeeze()
@@ -148,7 +153,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--aux_weight', type=float, default=0.4, help='abc_cf coarse auxiliary loss weight; experimental default')
     parser.add_argument('--channel', type=int, default=32)
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive'], default='v3')
+    parser.add_argument('--keep_csa', action='store_true', help='hsnet_replace: retain original CSA')
+    parser.add_argument('--keep_hsc', action='store_true', help='hsnet_replace: retain original HSC')
+    parser.add_argument('--with_msp', action='store_true', help='Explicit MSP ablation; default is no MSP')
+    parser.add_argument('--prediction_mode', choices=['auto', 'final', 'sum'], default='auto',
+                        help='Use fixed final/sum inference across ablations; auto follows each model')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference'], default='v3')
 
     parser.add_argument('--epoch', type=int,
                         default=100, help='epoch number')
@@ -195,7 +205,8 @@ if __name__ == '__main__':
 
     # ---- build models ----
     # torch.cuda.set_device(0)  # set your gpu device
-    model = HSNet(channel=opt.channel, fusion_variant=opt.fusion_variant).cuda()
+    model = HSNet(channel=opt.channel, fusion_variant=opt.fusion_variant,
+                  replace_csa=not opt.keep_csa, replace_hsc=not opt.keep_hsc, msp=opt.with_msp).cuda()
 
     best = 0
 
