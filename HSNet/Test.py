@@ -9,7 +9,7 @@ import cv2
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--channel', type=int, default=32)
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2'], default='v3')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive'], default='v3')
     parser.add_argument('--output_head', choices=['auto', 'final', 'coarse', 'both'], default='auto',
                         help='Two-head models: export final/coarse independently; auto preserves default inference')
     parser.add_argument('--testsize', type=int, default=352, help='testing size')
@@ -49,7 +49,7 @@ if __name__ == '__main__':
             elif opt.output_head == 'coarse':
                 selected = {'coarse': outputs[1]}
             else:
-                selected = {'final': outputs[0] if is_two_head else sum(outputs)}
+                selected = {'final': outputs[0] if is_two_head or model.final_only else sum(outputs)}
             for head_name, logits in selected.items():
                 res = F.interpolate(logits, size=gt.shape, mode='bilinear', align_corners=False)
                 res = res.sigmoid().cpu().numpy().squeeze()
