@@ -25,6 +25,7 @@ def structure_loss(pred, mask):
     return (wbce + wiou).mean()
 
 
+@torch.no_grad()
 def test(model, path, dataset):
 
     data_path = os.path.join(path, dataset)
@@ -41,7 +42,7 @@ def test(model, path, dataset):
         image = image.cuda()
 
         outputs = model(image)
-        logits = outputs[0] if len(outputs) == 2 else sum(outputs)
+        logits = outputs[0] if len(outputs) == 2 or model.final_only else sum(outputs)
         # eval Dice
         res = F.upsample(logits, size=gt.shape, mode='bilinear', align_corners=False)
         res = res.sigmoid().data.cpu().numpy().squeeze()
@@ -147,7 +148,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--aux_weight', type=float, default=0.4, help='abc_cf coarse auxiliary loss weight; experimental default')
     parser.add_argument('--channel', type=int, default=32)
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2'], default='v3')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive'], default='v3')
 
     parser.add_argument('--epoch', type=int,
                         default=100, help='epoch number')
