@@ -9,12 +9,13 @@ import cv2
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--channel', type=int, default=32)
+    parser.add_argument('--disable_c', action='store_true', help='hsnet_abc: use mean logits instead of C refinement')
     parser.add_argument('--keep_csa', action='store_true', help='hsnet_replace: retain original CSA')
     parser.add_argument('--keep_hsc', action='store_true', help='hsnet_replace: retain original HSC')
     parser.add_argument('--with_msp', action='store_true', help='Explicit MSP ablation; default is no MSP')
     parser.add_argument('--prediction_mode', choices=['auto', 'final', 'sum'], default='auto',
                         help='Use fixed final/sum inference across ablations; auto follows each model')
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference'], default='v3')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference', 'hsnet_abc'], default='v3')
     parser.add_argument('--output_head', choices=['auto', 'final', 'coarse', 'both'], default='auto',
                         help='Two-head models: export final/coarse independently; auto preserves default inference')
     parser.add_argument('--testsize', type=int, default=352, help='testing size')
@@ -22,7 +23,7 @@ if __name__ == '__main__':
     parser.add_argument('--result_path', default='./result_map/PolypPVT/')
     opt = parser.parse_args()
     model = HSNet(channel=opt.channel, fusion_variant=opt.fusion_variant, pretrained=None,
-                  replace_csa=not opt.keep_csa, replace_hsc=not opt.keep_hsc, msp=opt.with_msp)
+                  replace_csa=not opt.keep_csa, replace_hsc=not opt.keep_hsc, msp=opt.with_msp, prediction_refinement=not opt.disable_c)
     model.load_state_dict(torch.load(opt.pth_path))
     model.cuda()
     model.eval()
@@ -58,7 +59,7 @@ if __name__ == '__main__':
                 if opt.prediction_mode == 'final':
                     logits = outputs[0]
                 elif opt.prediction_mode == 'sum':
-                    logits = sum(outputs)
+                    logits = sum(outputs[1:]) if len(outputs) == 5 else sum(outputs)
                 else:
                     logits = outputs[0] if is_two_head or model.final_only else sum(outputs)
                 selected = {'final': logits}
