@@ -26,9 +26,9 @@ def structure_loss(pred, mask):
 
 
 @torch.no_grad()
-def test(model, path, dataset):
+def test(model, path, dataset=None):
 
-    data_path = os.path.join(path, dataset)
+    data_path = os.path.join(path, dataset) if dataset is not None else path
     image_root = '{}/images/'.format(data_path)
     gt_root = '{}/masks/'.format(data_path)
     model.eval()
@@ -115,21 +115,28 @@ def train(train_loader, model, optimizer, epoch, test_path):
 
     global dict_plot
 
-    test1path = './dataset/TestDataset/'
-    if (epoch + 1) % 1 == 0:
+    if opt.val_path:
+        # An explicitly supplied independent validation directory selects ONE
+        # checkpoint. Never inspect the five final test sets on this route.
+        meandice = test(model, opt.val_path)
+        logging.info('epoch: %s, validation Dice: %s', epoch, meandice)
+        print('Validation Dice:', meandice)
+    else:
+        # Historical route retained only for reproducing older experiments.
+        test1path = './dataset/TestDataset/'
         for dataset in ['CVC-300', 'CVC-ClinicDB', 'Kvasir', 'CVC-ColonDB', 'ETIS-LaribPolypDB']:
             dataset_dice = test(model, test1path, dataset)
             logging.info('epoch: {}, dataset: {}, dice: {}'.format(epoch, dataset, dataset_dice))
             print(dataset, ': ', dataset_dice)
             dict_plot[dataset].append(dataset_dice)
         meandice = test(model, test_path, 'test')
-        dict_plot['test'].append(meandice)
-        if meandice > best:
-            best = meandice
-            torch.save(model.state_dict(), save_path + 'PolypPVT.pth')
-            torch.save(model.state_dict(), save_path +str(epoch)+ 'PolypPVT-best.pth')
-            print('##############################################################################best', best)
-            logging.info('##############################################################################best:{}'.format(best))
+    dict_plot['test'].append(meandice)
+    if meandice > best:
+        best = meandice
+        torch.save(model.state_dict(), save_path + 'PolypPVT.pth')
+        torch.save(model.state_dict(), save_path +str(epoch)+ 'PolypPVT-best.pth')
+        print('best selection Dice:', best)
+        logging.info('best selection Dice: %s', best)
 
 
 def plot_train(dict_plot=None, name = None):
@@ -157,13 +164,13 @@ if __name__ == '__main__':
     parser.add_argument('--fusion_aux_weight', type=float, default=0.25, help='hsnet_abc four auxiliary head loss weight')
     parser.add_argument('--aux_weight', type=float, default=0.4, help='abc_cf coarse auxiliary loss weight; experimental default')
     parser.add_argument('--channel', type=int, default=32)
-    parser.add_argument('--disable_c', action='store_true', help='hsnet_abc: use mean logits instead of C refinement')
+    parser.add_argument('--disable_c', action='store_true', help='hsnet_abc/hsnet_wmc: replace C with mean auxiliary logits')
     parser.add_argument('--keep_csa', action='store_true', help='hsnet_replace: retain original CSA')
     parser.add_argument('--keep_hsc', action='store_true', help='hsnet_replace: retain original HSC')
     parser.add_argument('--with_msp', action='store_true', help='Explicit MSP ablation; default is no MSP')
     parser.add_argument('--prediction_mode', choices=['auto', 'final', 'sum'], default='auto',
                         help='Use fixed final/sum inference across ablations; auto follows each model')
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference', 'hsnet_abc'], default='v3')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference', 'hsnet_abc', 'hsnet_wmc'], default='v3')
 
     parser.add_argument('--epoch', type=int,
                         default=100, help='epoch number')
@@ -203,7 +210,24 @@ if __name__ == '__main__':
     parser.add_argument('--train_save', type=str,
                         default='./model_pth/'+model_name+'/')
 
+    parser.add_argument('--val_path', default=None, help='Independent validation directory containing images/ and masks/')
+    parser.add_argument('--seed', type=int, default=None, help='Fix Python/NumPy/PyTorch RNG seeds')
     opt = parser.parse_args()
+    if opt.fusion_variant == 'hsnet_wmc' and not opt.val_path:
+        parser.error('hsnet_wmc requires --val_path; final test sets must not select checkpoints')
+    if opt.val_path:
+        for leaf in ('images', 'masks'):
+            if not os.path.isdir(os.path.join(opt.val_path, leaf)):
+                parser.error('--val_path must contain images/ and masks/')
+        if os.path.realpath(opt.val_path) == os.path.realpath(opt.train_path):
+            parser.error('Training and validation paths must differ')
+    if opt.seed is not None:
+        import random
+        random.seed(opt.seed)
+        np.random.seed(opt.seed)
+        torch.manual_seed(opt.seed)
+        torch.cuda.manual_seed_all(opt.seed)
+
     logging.basicConfig(filename='train_log.log',
                         format='[%(asctime)s-%(filename)s-%(levelname)s:%(message)s]',
                         level=logging.INFO, filemode='a', datefmt='%Y-%m-%d %I:%M:%S %p')
