@@ -45,7 +45,7 @@ def test(model, path, dataset):
         if opt.prediction_mode == 'final':
             logits = outputs[0]
         elif opt.prediction_mode == 'sum':
-            logits = sum(outputs)
+            logits = sum(outputs[1:]) if len(outputs) == 5 else sum(outputs)
         else:
             logits = outputs[0] if len(outputs) == 2 or model.final_only else sum(outputs)
         # eval Dice
@@ -89,7 +89,10 @@ def train(train_loader, model, optimizer, epoch, test_path):
             outputs = model(images)
             losses = [structure_loss(pred, gts) for pred in outputs]
             # abc_cf returns (final, coarse); legacy variants keep four equal losses.
-            loss = losses[0] + opt.aux_weight * losses[1] if len(outputs) == 2 else sum(losses)
+            if len(outputs) == 5:
+                loss = losses[0] + opt.fusion_aux_weight * sum(losses[1:])
+            else:
+                loss = losses[0] + opt.aux_weight * losses[1] if len(outputs) == 2 else sum(losses)
             # ---- backward ----
             loss.backward()
             clip_gradient(optimizer, opt.clip)
@@ -151,14 +154,16 @@ if __name__ == '__main__':
     model_name = 'PolypPVT'
     ###############################################
     parser = argparse.ArgumentParser()
+    parser.add_argument('--fusion_aux_weight', type=float, default=0.25, help='hsnet_abc four auxiliary head loss weight')
     parser.add_argument('--aux_weight', type=float, default=0.4, help='abc_cf coarse auxiliary loss weight; experimental default')
     parser.add_argument('--channel', type=int, default=32)
+    parser.add_argument('--disable_c', action='store_true', help='hsnet_abc: use mean logits instead of C refinement')
     parser.add_argument('--keep_csa', action='store_true', help='hsnet_replace: retain original CSA')
     parser.add_argument('--keep_hsc', action='store_true', help='hsnet_replace: retain original HSC')
     parser.add_argument('--with_msp', action='store_true', help='Explicit MSP ablation; default is no MSP')
     parser.add_argument('--prediction_mode', choices=['auto', 'final', 'sum'], default='auto',
                         help='Use fixed final/sum inference across ablations; auto follows each model')
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference'], default='v3')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference', 'hsnet_abc'], default='v3')
 
     parser.add_argument('--epoch', type=int,
                         default=100, help='epoch number')
@@ -206,7 +211,7 @@ if __name__ == '__main__':
     # ---- build models ----
     # torch.cuda.set_device(0)  # set your gpu device
     model = HSNet(channel=opt.channel, fusion_variant=opt.fusion_variant,
-                  replace_csa=not opt.keep_csa, replace_hsc=not opt.keep_hsc, msp=opt.with_msp).cuda()
+                  replace_csa=not opt.keep_csa, replace_hsc=not opt.keep_hsc, msp=opt.with_msp, prediction_refinement=not opt.disable_c).cuda()
 
     best = 0
 
