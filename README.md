@@ -1,3 +1,7 @@
+## Current candidate: native HSNet with new A/B/C
+
+See [HSNet/HSNET_ABC.md](HSNet/HSNET_ABC.md) for the current axial-attention B and structural-prediction C implementation, commands, controls, and verification limits. Select `--fusion_variant hsnet_abc` explicitly. Earlier variants below are retained for historical experiments; no accuracy improvement is claimed for the new candidate.
+
 ## Recovery-path experiment: abc_cf_p2
 
 P2 is an opt-in hypothesis test, not a validated improvement. Existing abc_cf checkpoints and inference remain unchanged; default is still v3.
