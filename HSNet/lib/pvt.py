@@ -249,8 +249,16 @@ class HSNet(nn.Module):
     """
     def __init__(self, channel=32, pretrained="./pretrained_pth/pvt_v2_b2.pth",
                  use_a=True, use_b=True, use_c=True, fusion_variant="v3",
-                 replace_csa=True, replace_hsc=True, msp=False):
+                 replace_csa=True, replace_hsc=True, msp=False, prediction_refinement=True):
         super().__init__()
+        if fusion_variant == "hsnet_abc":
+            if msp:
+                raise ValueError("hsnet_abc replaces MSP with C; do not use msp=True")
+            from lib.hsnet_abc import HSNetABC
+            self.native = HSNetABC(pretrained, replace_csa, replace_hsc, prediction_refinement)
+            self.coarse_fine = False
+            self.final_only = True
+            return
         if fusion_variant in {"hsnet_replace", "hsnet_reference"}:
             from lib.hsnet_replace import NativeHSNet
             reference = fusion_variant == "hsnet_reference"
