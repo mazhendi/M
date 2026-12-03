@@ -1,3 +1,7 @@
+## Latest candidate: wavelet A / official Mamba B / scale-QKV C
+
+Use `--fusion_variant hsnet_wmc`. See [HSNet/HSNET_WMC.md](HSNet/HSNET_WMC.md) for complete commands, independent validation requirement, module controls and verification limits. Official Mamba CUDA execution and accuracy are pending; no improvement is claimed.
+
 ## Current candidate: native HSNet with new A/B/C
 
 See [HSNet/HSNET_ABC.md](HSNet/HSNET_ABC.md) for the current axial-attention B and structural-prediction C implementation, commands, controls, and verification limits. Select `--fusion_variant hsnet_abc` explicitly. Earlier variants below are retained for historical experiments; no accuracy improvement is claimed for the new candidate.
