@@ -1,6 +1,6 @@
 ## Latest candidate: wavelet A / official Mamba B / scale-QKV C
 
-Use `--fusion_variant hsnet_wmc`. See [HSNet/HSNET_WMC.md](HSNet/HSNET_WMC.md) for complete commands, independent validation requirement, module controls and verification limits. Official Mamba CUDA execution and accuracy are pending; no improvement is claimed.
+Use `--fusion_variant hsnet_wmc`. The latest revision keeps A/B/C internals fixed and replaces three external multiplicative skips with U + Conv1x1(Concat(U,A(skip))). New projection weights require retraining; use a separate hsnet_wmc_residual checkpoint directory. See [HSNet/HSNET_WMC.md](HSNet/HSNET_WMC.md) for complete commands, independent validation requirement, module controls and verification limits. Official Mamba CUDA execution and accuracy are pending; no improvement is claimed.
 
 ## Current candidate: native HSNet with new A/B/C
 
