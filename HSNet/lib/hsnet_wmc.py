@@ -1,6 +1,7 @@
 """Wavelet A / official Mamba B / per-pixel scale-QKV C candidate.
 
-Uses upstream HSNet native widths and decoder products. Standard wavelets,
+Uses upstream HSNet native widths with concatenation/residual skip fusion.
+Standard wavelets,
 Mamba, attention and FFNs require attribution; no accuracy/novelty claim.
 """
 import torch
@@ -132,12 +133,33 @@ class HSNetWMC(NativeHSNet):
         if replace_hsc:
             for name,ci,co in [('hs0',512,320),('hs1',320,128),('hs2',128,64)]:
                 setattr(self.decoder,name,MambaReconstruction(ci,co))
+        # Only the external skip connections change; A/B/C stay unchanged.
+        self.decoder.skip_fusions=nn.ModuleList(
+            nn.Conv2d(2*c,c,1) for c in (320,128,64))
         self.prediction_fusion=ScaleAttentionPrediction() if use_c else None
+
+    def decode_features(self,encoded):
+        """D_i = U_i + Conv1x1(cat(U_i, A_i(E_i))); B already upsamples."""
+        e1,e2,e3,e4=encoded
+        d4=self.decoder.transferlayer(e4)
+        deep=d4
+        decoded=[]
+        for b,a,projection,skip in zip(
+                (self.decoder.hs0,self.decoder.hs1,self.decoder.hs2),
+                (self.decoder.hb1,self.decoder.hb2,self.decoder.hb3),
+                self.decoder.skip_fusions,(e3,e2,e1)):
+            up=b(deep)
+            lateral=a(skip)
+            if up.shape != lateral.shape:
+                raise ValueError('Decoder and skip shapes must match before fusion')
+            deep=up+projection(torch.cat((up,lateral),dim=1))
+            decoded.append(deep)
+        return (*reversed(decoded),d4)
 
     def forward(self,image):
         if image.ndim!=4 or image.shape[1]!=3 or any(v%32 for v in image.shape[-2:]):
             raise ValueError('Expected NCHW RGB with H,W divisible by32')
-        features=self.decoder(self.backbone(image))
+        features=self.decode_features(self.backbone(image))
         aux=[getattr(self,'out'+str(i))(z) for i,z in enumerate(features,1)]
         aux=tuple(F.interpolate(z,size=image.shape[-2:],mode='bilinear',align_corners=False) for z in aux)
         if self.prediction_fusion is None:
