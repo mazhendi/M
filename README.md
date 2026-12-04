@@ -1,3 +1,14 @@
+## New topology option: parallel multi-scale WMC
+
+Use `--fusion_variant hsnet_wmc_parallel`. A/B/C internal operators are unchanged:
+E1 -> A, E2 -> A, E3 -> A -> B, E4 -> transfer -> B; all four branches feed C.
+Two parallel B stages replace three serial stages; no external skip-fusion block.
+Training loss and validation-only checkpoint selection stay unchanged. New widths
+and keys require fresh training in a separate directory. See
+[HSNet/HSNET_WMC_PARALLEL.md](HSNet/HSNET_WMC_PARALLEL.md) for commands and checks.
+CPU graph/gradient checks passed with an explicit test scan probe; real official
+Mamba CUDA and accuracy remain unverified. Existing variants remain available.
+
 ## Latest candidate: wavelet A / official Mamba B / scale-QKV C
 
 Use `--fusion_variant hsnet_wmc`. The latest revision keeps A/B/C internals fixed and replaces three external multiplicative skips with U + Conv1x1(Concat(U,A(skip))). New projection weights require retraining; use a separate hsnet_wmc_residual checkpoint directory. See [HSNet/HSNET_WMC.md](HSNet/HSNET_WMC.md) for complete commands, independent validation requirement, module controls and verification limits. Official Mamba CUDA execution and accuracy are pending; no improvement is claimed.
