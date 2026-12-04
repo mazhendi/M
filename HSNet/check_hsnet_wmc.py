@@ -54,7 +54,29 @@ with patch.object(FourDirectionMamba,'__init__',probe_init):
     assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in b.parameters())
     model=HSNet(pretrained=None,fusion_variant='hsnet_wmc')
     image=torch.randn(2,3,64,96)
+    # Capture actual B/A/projection outputs and C inputs to check routing,
+    # concatenation order and the external additive bypass independently.
+    captured={};handles=[]
+    def capture(name):
+        def hook(module,args,output):captured[name]=(args,output)
+        return hook
+    dec=model.native.decoder
+    for i,(bn,an) in enumerate((('hs0','hb1'),('hs1','hb2'),('hs2','hb3'))):
+        for label,module in [('b',getattr(dec,bn)),('a',getattr(dec,an)),
+                             ('p',dec.skip_fusions[i])]:
+            handles.append(module.register_forward_hook(capture(label+str(i))))
+    handles.append(model.native.prediction_fusion.register_forward_hook(capture('c')))
     out=model(image)
+    features=captured['c'][0][0]
+    for i in range(3):
+        up=captured['b'+str(i)][1];skip=captured['a'+str(i)][1]
+        projection_in=captured['p'+str(i)][0][0]
+        torch.testing.assert_close(projection_in,torch.cat((up,skip),1))
+        torch.testing.assert_close(features[2-i],up+captured['p'+str(i)][1])
+        torch.testing.assert_close(captured['b'+str(i)][0][0],features[3-i])
+    assert sum(p.numel() for p in dec.skip_fusions.parameters())==246272
+    for handle in handles:handle.remove()
+    print('PASS all three concat/residual skips, deep routing and C feature order')
     assert len(out)==5 and all(z.shape==(2,1,64,96) for z in out)
     target=torch.rand_like(out[0])
     losses=[nn.functional.binary_cross_entropy_with_logits(z,target) for z in out]
