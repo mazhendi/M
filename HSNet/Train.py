@@ -170,7 +170,7 @@ if __name__ == '__main__':
     parser.add_argument('--with_msp', action='store_true', help='Explicit MSP ablation; default is no MSP')
     parser.add_argument('--prediction_mode', choices=['auto', 'final', 'sum'], default='auto',
                         help='Use fixed final/sum inference across ablations; auto follows each model')
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference', 'hsnet_abc', 'hsnet_wmc'], default='v3')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference', 'hsnet_abc', 'hsnet_wmc', 'hsnet_wmc_parallel'], default='v3')
 
     parser.add_argument('--epoch', type=int,
                         default=100, help='epoch number')
@@ -213,8 +213,8 @@ if __name__ == '__main__':
     parser.add_argument('--val_path', default=None, help='Independent validation directory containing images/ and masks/')
     parser.add_argument('--seed', type=int, default=None, help='Fix Python/NumPy/PyTorch RNG seeds')
     opt = parser.parse_args()
-    if opt.fusion_variant == 'hsnet_wmc' and not opt.val_path:
-        parser.error('hsnet_wmc requires --val_path; final test sets must not select checkpoints')
+    if opt.fusion_variant in {'hsnet_wmc', 'hsnet_wmc_parallel'} and not opt.val_path:
+        parser.error('hsnet_wmc/hsnet_wmc_parallel requires --val_path; final test sets must not select checkpoints')
     if opt.val_path:
         for leaf in ('images', 'masks'):
             if not os.path.isdir(os.path.join(opt.val_path, leaf)):
