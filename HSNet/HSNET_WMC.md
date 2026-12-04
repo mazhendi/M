@@ -1,8 +1,8 @@
 # Wavelet / Mamba / Cross-scale-QKV candidate (hsnet_wmc)
 
 This implements the latest proposed A/B/C diagram. It is NOT hsnet_abc,
-hsnet_replace or abc_progressive. Original HSNet native widths and external
-multiplicative skip fusion remain. No accuracy or novelty advantage is claimed.
+hsnet_replace or abc_progressive. Original HSNet native widths remain. External skip fusion now uses
+concatenation, a 1x1 projection and a deep-feature residual. No accuracy or novelty advantage is claimed.
 
 ## Implementation and corrections to generated artwork
 
@@ -38,7 +38,15 @@ multiplicative skip fusion remain. No accuracy or novelty advantage is claimed.
   between chunks. Chunked/unchunked outputs were numerically compared.
 
 Backbone PVTv2-B2 and original transferlayer remain; D4 has512 channels.
-At each decoder level, B(deep) is multiplied by A(encoder skip) as in HSNet.
+At each decoder level, U = B(deep), S = A(encoder skip), and
+D = U + Conv1x1(Concat(U,S)). B already upsamples by2, so no additional
+upsampling is performed. Three separate projections use widths320/128/64.
+A, B and C internals are unchanged from the previous WMC version. The new
+connections are implemented in HSNetWMC.decode_features; the inherited decoder
+forward is not used by this variant. Other variants retain their old topology.
+This adds246,272 trainable parameters. Old WMC checkpoints lack these three
+projections and are NOT compatible with strict loading; retrain into a new
+checkpoint directory. No accuracy improvement has been established.
 No new encoder branch or shared32/64-channel decoder is introduced. `--channel`
 is ignored for the native graph. The unused original hb0 remains allocated for
 reference compatibility. Native input dimensions must be divisible by32.
@@ -66,8 +74,8 @@ From HSNet/, provide the ImageNet PVTv2-B2 checkpoint at
 # First run the real Mamba CUDA full-model check on the training machine:
 python check_hsnet_wmc.py --cuda
 
-python Train.py --fusion_variant hsnet_wmc --train_path ./dataset/TrainSubset/ --val_path ./dataset/ValDataset/ --seed 42 --batchsize 16 --train_save ./model_pth/hsnet_wmc/
-python Test.py --fusion_variant hsnet_wmc --pth_path ./model_pth/hsnet_wmc/PolypPVT.pth --result_path ./result_map/hsnet_wmc/
+python Train.py --fusion_variant hsnet_wmc --train_path ./dataset/TrainSubset/ --val_path ./dataset/ValDataset/ --seed 42 --batchsize 16 --train_save ./model_pth/hsnet_wmc_residual/
+python Test.py --fusion_variant hsnet_wmc --pth_path ./model_pth/hsnet_wmc_residual/PolypPVT.pth --result_path ./result_map/hsnet_wmc_residual/
 ```
 
 Training and validation roots must each contain images/ and masks/. They must
@@ -90,7 +98,7 @@ Train and test with matching flags and use separate checkpoint directories:
 
 | Experiment | Additional flags after --fusion_variant hsnet_wmc |
 |---|---|
-| Original CSA/HSC, mean auxiliary-logit output | --keep_csa --keep_hsc --disable_c |
+| Original CSA/HSC + new residual connections, mean auxiliary output | --keep_csa --keep_hsc --disable_c |
 | Only A, mean auxiliary output | --keep_hsc --disable_c |
 | Only B, mean auxiliary output | --keep_csa --disable_c |
 | Only C, original CSA/HSC | --keep_csa --keep_hsc |
@@ -107,6 +115,7 @@ New checkpoints cannot be directly substituted for older model versions.
 - Orthonormal Haar inverse/cropping and backward for even, odd, tiny inputs.
 - A parameter gradients; C gradients to all four feature levels and parameters.
 - C token scale/pixel indexing; chunked vs unchunked numerical agreement.
+- All three concat/residual connections, deep routing and C feature order.
 - B topology plus full five-head64x96 backward and352/448 forward using an
   EXPLICIT deterministic scan probe ONLY inside tests. That is NOT a Mamba
   validation and never changes production code behavior.
