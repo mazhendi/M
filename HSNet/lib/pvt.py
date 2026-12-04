@@ -251,11 +251,16 @@ class HSNet(nn.Module):
                  use_a=True, use_b=True, use_c=True, fusion_variant="v3",
                  replace_csa=True, replace_hsc=True, msp=False, prediction_refinement=True):
         super().__init__()
-        if fusion_variant == "hsnet_wmc":
+        if fusion_variant in {"hsnet_wmc", "hsnet_wmc_parallel"}:
             if msp:
                 raise ValueError("hsnet_wmc replaces MSP; do not enable msp")
             from lib.hsnet_wmc import HSNetWMC
-            self.native = HSNetWMC(pretrained, replace_csa, replace_hsc, prediction_refinement)
+            if fusion_variant == "hsnet_wmc_parallel":
+                from lib.hsnet_wmc_parallel import HSNetWMCParallel
+                model_class = HSNetWMCParallel
+            else:
+                model_class = HSNetWMC
+            self.native = model_class(pretrained, replace_csa, replace_hsc, prediction_refinement)
             self.coarse_fine = False
             self.final_only = True
             return
