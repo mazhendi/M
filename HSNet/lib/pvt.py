@@ -249,8 +249,16 @@ class HSNet(nn.Module):
     """
     def __init__(self, channel=32, pretrained="./pretrained_pth/pvt_v2_b2.pth",
                  use_a=True, use_b=True, use_c=True, fusion_variant="v3",
-                 replace_csa=True, replace_hsc=True, msp=False, prediction_refinement=True):
+                 replace_csa=True, replace_hsc=True, msp=False, prediction_refinement=True, sam2_checkpoint=None, dual_dim=128):
         super().__init__()
+        if fusion_variant == "dual_sam":
+            if msp or not replace_csa or not replace_hsc or not prediction_refinement:
+                raise ValueError('dual_sam does not accept legacy CSA/HSC/MSP/C switches')
+            from lib.dual_sam import DualSAM
+            self.native = DualSAM(checkpoint=sam2_checkpoint, dim=dual_dim)
+            self.coarse_fine = True
+            self.final_only = True
+            return
         if fusion_variant in {"hsnet_wmc", "hsnet_wmc_parallel"}:
             if msp:
                 raise ValueError("hsnet_wmc replaces MSP; do not enable msp")
