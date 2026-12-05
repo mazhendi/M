@@ -163,6 +163,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--fusion_aux_weight', type=float, default=0.25, help='hsnet_abc four auxiliary head loss weight')
     parser.add_argument('--aux_weight', type=float, default=0.4, help='abc_cf coarse auxiliary loss weight; experimental default')
+    parser.add_argument('--sam2_checkpoint', default=None, help='Official SAM2.1 Hiera-B+ pretrained checkpoint (required for dual_sam training)')
+    parser.add_argument('--dual_dim', type=int, default=128, help='dual_sam decoder width')
     parser.add_argument('--channel', type=int, default=32)
     parser.add_argument('--disable_c', action='store_true', help='hsnet_abc/hsnet_wmc: replace C with mean auxiliary logits')
     parser.add_argument('--keep_csa', action='store_true', help='hsnet_replace: retain original CSA')
@@ -170,7 +172,7 @@ if __name__ == '__main__':
     parser.add_argument('--with_msp', action='store_true', help='Explicit MSP ablation; default is no MSP')
     parser.add_argument('--prediction_mode', choices=['auto', 'final', 'sum'], default='auto',
                         help='Use fixed final/sum inference across ablations; auto follows each model')
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference', 'hsnet_abc', 'hsnet_wmc', 'hsnet_wmc_parallel'], default='v3')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference', 'hsnet_abc', 'hsnet_wmc', 'hsnet_wmc_parallel', 'dual_sam'], default='v3')
 
     parser.add_argument('--epoch', type=int,
                         default=100, help='epoch number')
@@ -213,8 +215,13 @@ if __name__ == '__main__':
     parser.add_argument('--val_path', default=None, help='Independent validation directory containing images/ and masks/')
     parser.add_argument('--seed', type=int, default=None, help='Fix Python/NumPy/PyTorch RNG seeds')
     opt = parser.parse_args()
-    if opt.fusion_variant in {'hsnet_wmc', 'hsnet_wmc_parallel'} and not opt.val_path:
-        parser.error('hsnet_wmc/hsnet_wmc_parallel requires --val_path; final test sets must not select checkpoints')
+    if opt.fusion_variant in {'hsnet_wmc', 'hsnet_wmc_parallel', 'dual_sam'} and not opt.val_path:
+        parser.error('This variant requires --val_path; final test sets must not select checkpoints')
+    if opt.fusion_variant == 'dual_sam':
+        if not opt.sam2_checkpoint or not os.path.isfile(opt.sam2_checkpoint):
+            parser.error('dual_sam requires an existing --sam2_checkpoint for pretrained initialization')
+        if opt.prediction_mode == 'sum':
+            parser.error('dual_sam uses final logits; --prediction_mode sum is not supported')
     if opt.val_path:
         for leaf in ('images', 'masks'):
             if not os.path.isdir(os.path.join(opt.val_path, leaf)):
@@ -235,11 +242,11 @@ if __name__ == '__main__':
     # ---- build models ----
     # torch.cuda.set_device(0)  # set your gpu device
     model = HSNet(channel=opt.channel, fusion_variant=opt.fusion_variant,
-                  replace_csa=not opt.keep_csa, replace_hsc=not opt.keep_hsc, msp=opt.with_msp, prediction_refinement=not opt.disable_c).cuda()
+                  replace_csa=not opt.keep_csa, replace_hsc=not opt.keep_hsc, msp=opt.with_msp, prediction_refinement=not opt.disable_c, sam2_checkpoint=opt.sam2_checkpoint, dual_dim=opt.dual_dim).cuda()
 
     best = 0
 
-    params = model.parameters()
+    params = (p for p in model.parameters() if p.requires_grad)
 
     if opt.optimizer == 'AdamW':
         optimizer = torch.optim.AdamW(params, opt.lr, weight_decay=1e-4)
