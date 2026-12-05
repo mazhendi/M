@@ -8,6 +8,8 @@ import cv2
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
+    parser.add_argument('--sam2_checkpoint', default=None, help='Official SAM2.1 Hiera-B+ pretrained checkpoint (required for dual_sam training)')
+    parser.add_argument('--dual_dim', type=int, default=128, help='dual_sam decoder width')
     parser.add_argument('--channel', type=int, default=32)
     parser.add_argument('--disable_c', action='store_true', help='hsnet_abc/hsnet_wmc: replace C with mean auxiliary logits')
     parser.add_argument('--keep_csa', action='store_true', help='hsnet_replace: retain original CSA')
@@ -15,21 +17,23 @@ if __name__ == '__main__':
     parser.add_argument('--with_msp', action='store_true', help='Explicit MSP ablation; default is no MSP')
     parser.add_argument('--prediction_mode', choices=['auto', 'final', 'sum'], default='auto',
                         help='Use fixed final/sum inference across ablations; auto follows each model')
-    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference', 'hsnet_abc', 'hsnet_wmc', 'hsnet_wmc_parallel'], default='v3')
+    parser.add_argument('--fusion_variant', choices=['v3', 'r2', 'msmlp', 'abc_cf', 'abc_cf_p2', 'simple_c', 'abc_progressive', 'hsnet_replace', 'hsnet_reference', 'hsnet_abc', 'hsnet_wmc', 'hsnet_wmc_parallel', 'dual_sam'], default='v3')
     parser.add_argument('--output_head', choices=['auto', 'final', 'coarse', 'both'], default='auto',
                         help='Two-head models: export final/coarse independently; auto preserves default inference')
     parser.add_argument('--testsize', type=int, default=352, help='testing size')
     parser.add_argument('--pth_path', type=str, default='./model_pth/HSNet.pth')
     parser.add_argument('--result_path', default='./result_map/PolypPVT/')
     opt = parser.parse_args()
+    if opt.fusion_variant == 'dual_sam' and opt.prediction_mode == 'sum':
+        parser.error('dual_sam uses final logits; --prediction_mode sum is not supported')
     model = HSNet(channel=opt.channel, fusion_variant=opt.fusion_variant, pretrained=None,
-                  replace_csa=not opt.keep_csa, replace_hsc=not opt.keep_hsc, msp=opt.with_msp, prediction_refinement=not opt.disable_c)
+                  replace_csa=not opt.keep_csa, replace_hsc=not opt.keep_hsc, msp=opt.with_msp, prediction_refinement=not opt.disable_c, sam2_checkpoint=opt.sam2_checkpoint, dual_dim=opt.dual_dim)
     model.load_state_dict(torch.load(opt.pth_path))
     model.cuda()
     model.eval()
     is_two_head = model.coarse_fine
     if opt.output_head != 'auto' and not is_two_head:
-        parser.error('--output_head final/coarse/both requires abc_cf or abc_cf_p2')
+        parser.error('--output_head final/coarse/both requires a two-head model')
 
     for _data_name in ['CVC-300', 'CVC-ClinicDB', 'Kvasir', 'CVC-ColonDB', 'ETIS-LaribPolypDB']:
 
