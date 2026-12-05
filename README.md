@@ -1,3 +1,20 @@
+## New full architecture: DualSAM
+
+Select `--fusion_variant dual_sam`. This is a new image-only dual-encoder network,
+not another HSNet decoder variant: official SAM2.1 Hiera-B+ with four trainable
+A adapters + residual detail CNN; two deep B cross-attention blocks; progressive
+decoder; half-resolution C additive detail reconstruction. Returns final/coarse
+logits with main +0.4 auxiliary structure losses. Training requires official
+SAM2.1 B+ initialization and an independent validation root; final inference needs
+only the full trained checkpoint. Old models are retained.
+
+See [HSNet/DUAL_SAM.md](HSNet/DUAL_SAM.md) for installation, checkpoint, exact
+graph, training/testing commands and limitations. Real official-Hiera CPU graph
+checks passed at352/448, including frozen-original/trainable-adapter gradients;
+no official pretrained weights, CUDA training or segmentation accuracy were
+validated here. Default:71.75M total/3.07M trainable parameters. No improvement
+or publication novelty is claimed.
+
 ## New topology option: parallel multi-scale WMC
 
 Use `--fusion_variant hsnet_wmc_parallel`. A/B/C internal operators are unchanged:
