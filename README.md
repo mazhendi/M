@@ -1,3 +1,17 @@
+## Latest text-guided model: PVTv2-B2 + frozen CLIP + A/B/C
+
+The new implementation uses A for visual-conditioned word-token refinement,
+B for word–region cross-attention at two decoder scales, and C for three-branch
+multi-scale visual reconstruction. It uses `Train_text.py` and `Test_text.py`,
+not the older image-only `--fusion_variant` routes. Independent validation
+selects one checkpoint; final prediction uses only the main head.
+
+See [HSNet/TEXT_POLYP.md](HSNet/TEXT_POLYP.md) for the exact graph, local CLIP
+cache generation, training, prediction and ablations. Default segmentation
+network:25.87M trainable parameters; frozen CLIP is cached separately. CPU
+forward/backward and synthetic pipeline checks passed; no real-data improvement
+or GPU accuracy is claimed. The previous variants below remain available.
+
 ## New full architecture: DualSAM
 
 Select `--fusion_variant dual_sam`. This is a new image-only dual-encoder network,
