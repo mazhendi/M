@@ -1,3 +1,18 @@
+## Current experiment: reliable text residual on original HSNet
+
+Use `HSNet/Train_reliable_text.py` in two separate stages: first train the
+original-topology visual baseline, then freeze its weights/BN and learn region
+alignment, a word-conditioned residual candidate and a utility-supervised text
+selector. C is the retained visual reconstruction, not another new decoder.
+MSP remains off by default; `--msp` is an explicit original-reference option.
+
+[HSNet/RELIABLE_TEXT.md](HSNet/RELIABLE_TEXT.md) contains the exact objectives,
+commands, ablations and verification limits. Validation selects one global
+checkpoint/mode, including an explicit visual fallback if text never improves
+validation Dice. CPU graph and synthetic two-stage pipeline checks passed;
+this does not guarantee medical-data or test-set improvement. Existing older
+experiments below are preserved.
+
 ## Latest text-guided model: PVTv2-B2 + frozen CLIP + A/B/C
 
 The new implementation uses A for visual-conditioned word-token refinement,
