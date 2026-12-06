@@ -1,3 +1,17 @@
+## Latest image-only architecture: four A + three B + wavelet C
+
+Use `HSNet/Train_image_abc.py` and `HSNet/Test_image_abc.py`. PVTv2-B2 output
+branches receive four independent local/pooled-context A blocks; three B blocks
+perform bounded channel-weighted skip fusion; C performs two-stage low/high
+frequency Haar reconstruction and explicit upsampling. Main +1/8 auxiliary
+supervision; final-only inference. No text, external detector, SAM or MSP.
+
+See [HSNet/IMAGE_ABC.md](HSNet/IMAGE_ABC.md) for exact operators, training/testing
+commands and ablations. Default27.45M trainable parameters. CPU graph/gradient,
+Haar inverse and synthetic full-pipeline checks passed; real-data accuracy,
+GPU training speed/memory and superiority over HSNet remain unverified.
+Older experiments below are retained for reproducibility.
+
 ## Current experiment: reliable text residual on original HSNet
 
 Use `HSNet/Train_reliable_text.py` in two separate stages: first train the
