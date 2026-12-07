@@ -48,6 +48,8 @@ def main():
     p.add_argument('--lr',type=float,default=5e-5);p.add_argument('--weight_decay',type=float,default=1e-4)
     p.add_argument('--aux_weight',type=float,default=.4)
     p.add_argument('--scales',type=float,nargs='+',default=[.75,1,1.25])
+    p.add_argument('--a_version',choices=['v1','v2'],default='v2')
+    p.add_argument('--b_version',choices=['v1','v2'],default='v2')
     p.add_argument('--disable_a',action='store_true');p.add_argument('--disable_b',action='store_true')
     p.add_argument('--disable_c',action='store_true')
     p.add_argument('--augment',action='store_true',help='Paired flips and90-degree rotations; default off for controlled comparison')
@@ -65,7 +67,8 @@ def main():
     if torch.cuda.is_available():torch.cuda.manual_seed_all(args.seed)
     train=ImagePairs(args.train_path,args.size,args.augment);val=ImagePairs(args.val_path,args.size)
     assert_disjoint(train,val)
-    config=dict(width=args.width,use_a=not args.disable_a,use_b=not args.disable_b,use_c=not args.disable_c)
+    config=dict(width=args.width,use_a=not args.disable_a,use_b=not args.disable_b,use_c=not args.disable_c,
+                a_version=args.a_version,b_version=args.b_version)
     model=ImageABC(pretrained=args.pretrained,**config).to(args.device)
     optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr,weight_decay=args.weight_decay)
     loader=DataLoader(train,batch_size=args.batchsize,shuffle=True,num_workers=args.workers,

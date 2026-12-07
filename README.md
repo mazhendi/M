@@ -1,3 +1,18 @@
+## Current image-only upgrade: A-v2 / B-v2, same wavelet C
+
+The `Train_image_abc.py` CLI now defaults to `--a_version v2 --b_version v2`.
+A-v2 adds DW3/DW5 local routes,1/2/4-grid KV tokens with scale embeddings and
+a channel FFN. B-v2 combines global channel and local spatial source scores
+before bounded source softmax. Four A / three B / C topology and losses remain
+unchanged. Default29.82M trainable parameters; v1/v1 remains27.45M.
+
+See [HSNet/IMAGE_AB_V2.md](HSNet/IMAGE_AB_V2.md) for training, strict versioned
+checkpoint handling, old/new ablations and verification limits. Old checkpoint
+configs without version fields still reconstruct v1/v1. Pure-image inference
+and the existing test entry point require no new test flags. Held-out validation
+is still required; no test-set selection route is added. CPU graph and synthetic
+pipeline checks passed, but GPU/medical-data benefits remain unverified.
+
 ## Latest image-only architecture: four A + three B + wavelet C
 
 Use `HSNet/Train_image_abc.py` and `HSNet/Test_image_abc.py`. PVTv2-B2 output

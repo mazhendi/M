@@ -1,5 +1,10 @@
 # Image-only ABC: four scale enhancers, three fusions, two-stage wavelet reconstruction
 
+> **Version note:** This document describes the original v1 A/B operators.
+> The training CLI now defaults to upgraded v2/v2; see [IMAGE_AB_V2.md](IMAGE_AB_V2.md).
+> Pass `--a_version v1 --b_version v1` to reproduce the architecture/parameter
+> count documented below. C, losses and evaluation remain unchanged.
+
 This is the latest requested pure-image network. It does **not** use CLIP,
 Qwen, text caches, an external detector, SAM, Mamba, or MSP. Older experiments
 are retained, but use the new `Train_image_abc.py` / `Test_image_abc.py` entry

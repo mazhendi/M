@@ -65,6 +65,80 @@ class CrossScaleFusionB(nn.Module):
         return u+self.refine(torch.cat(inputs,1))
 
 
+class MultiGranularityA(nn.Module):
+    """A-v2: DW3/DW5 local route, multigrid KV route, channel FFN.
+
+    Each pool grid is clamped to input size; duplicate clamped grids are
+    omitted. A scale embedding is added AFTER shared context projection.
+    """
+    def __init__(self,channels,attention_dim=64):
+        super().__init__()
+        self.norm=nn.GroupNorm(8,channels)
+        self.local3=nn.Sequential(nn.Conv2d(channels,channels,3,padding=1,groups=channels),nn.GELU())
+        self.local5=nn.Sequential(nn.Conv2d(channels,channels,5,padding=2,groups=channels),nn.GELU())
+        self.local_fuse=nn.Conv2d(2*channels,channels,1)
+        self.query=nn.Linear(channels,attention_dim)
+        self.context=nn.Linear(channels,attention_dim)
+        self.scale_embedding=nn.Parameter(torch.empty(3,1,attention_dim))
+        nn.init.normal_(self.scale_embedding,std=.02)
+        self.attention=nn.MultiheadAttention(attention_dim,4,batch_first=True)
+        self.context_out=nn.Linear(attention_dim,channels)
+        self.fuse=nn.Conv2d(2*channels,channels,1)
+        self.ffn=nn.Sequential(nn.GroupNorm(8,channels),nn.Conv2d(channels,2*channels,1),
+                               nn.GELU(),nn.Conv2d(2*channels,channels,1))
+        self.scale=nn.Parameter(torch.full((1,channels,1,1),1e-3))
+
+    def context_tokens(self,z):
+        h,w=z.shape[-2:];seen=set();tokens=[]
+        for index,grid in enumerate((1,2,4)):
+            size=(min(h,grid),min(w,grid))
+            if size in seen:continue
+            seen.add(size)
+            pooled=F.adaptive_avg_pool2d(z,size).flatten(2).transpose(1,2)
+            tokens.append(self.context(pooled)+self.scale_embedding[index])
+        return torch.cat(tokens,dim=1)
+
+    def forward(self,x):
+        z=self.norm(x);b,c,h,w=x.shape
+        local=self.local_fuse(torch.cat((self.local3(z),self.local5(z)),dim=1))
+        q=self.query(z.flatten(2).transpose(1,2));kv=self.context_tokens(z)
+        context=self.attention(q,kv,kv,need_weights=False)[0]
+        context=self.context_out(context).transpose(1,2).reshape(b,c,h,w)
+        fused=self.fuse(torch.cat((local,context),dim=1))
+        return x+self.scale*(fused+self.ffn(fused))
+
+
+class ChannelSpatialFusionB(CrossScaleFusionB):
+    """B-v2: source-channel scores + source-spatial scores, then source softmax.
+
+    Efficient factorization: channel[B,2,C,1,1] + spatial[B,2,1,H,W].
+    Bounded full weights are[B,2,C,H,W], paired sources sum to one.
+    """
+    def __init__(self,deep_channels,skip_channels,width=128,weighted=True):
+        super().__init__(deep_channels,skip_channels,width,weighted)
+        if weighted:
+            hidden=max(8,((width//4+7)//8)*8)
+            self.spatial=nn.Sequential(nn.Conv2d(2*width,hidden,1,bias=False),
+                                       nn.GroupNorm(8,hidden),nn.GELU(),
+                                       nn.Conv2d(hidden,hidden,3,padding=1,groups=hidden),
+                                       nn.GELU(),nn.Conv2d(hidden,2,1))
+
+    def fusion_weights(self,u,s):
+        joint=torch.cat((u,s),dim=1);b,c,h,w=u.shape
+        channel=self.weights(joint.mean((2,3))).reshape(b,2,c,1,1)
+        spatial=self.spatial(joint).reshape(b,2,1,h,w)
+        return .25+.5*(channel+spatial).softmax(dim=1)
+
+    def forward(self,deep,skip):
+        u=self.deep(resize(deep,skip.shape[-2:]));s=self.skip(skip)
+        if self.weighted:
+            weight=self.fusion_weights(u,s)
+            inputs=(u*weight[:,0],s*weight[:,1])
+        else:
+            inputs=(u,s)
+        return u+self.refine(torch.cat(inputs,dim=1))
+
+
 def haar_split(x):
     """Orthonormal separable2x2 transform. LH=column change, HL=row change.
     Replicate-pad bottom/right for odd input; inverse crops to original shape.
@@ -136,10 +210,13 @@ class ImageABC(nn.Module):
     """Returns (main,aux) raw full-input-size logits; aux from B at1/8.
     No text, external detector, MSP or mask-dependent feature gating.
     """
-    def __init__(self,pretrained=None,width=128,use_a=True,use_b=True,use_c=True):
+    def __init__(self,pretrained=None,width=128,use_a=True,use_b=True,use_c=True,
+                 a_version="v1",b_version="v1"):
         super().__init__()
         if width<8 or width%8:
             raise ValueError('width must be positive multiple of8')
+        if a_version not in {"v1","v2"} or b_version not in {"v1","v2"}:
+            raise ValueError("a_version and b_version must be v1 or v2")
         from lib.pvtv2 import pvt_v2_b2
         self.backbone=pvt_v2_b2()
         if pretrained is not None:
@@ -147,9 +224,11 @@ class ImageABC(nn.Module):
             weights=torch.load(pretrained,map_location='cpu',weights_only=True)
             weights={k:v for k,v in weights.items() if k not in {'head.weight','head.bias'}}
             self.backbone.load_state_dict(weights,strict=True)
-        self.a=nn.ModuleList(ScaleEnhancementA(c) if use_a else nn.Identity() for c in (64,128,320,512))
+        a_class=ScaleEnhancementA if a_version=="v1" else MultiGranularityA
+        b_class=CrossScaleFusionB if b_version=="v1" else ChannelSpatialFusionB
+        self.a=nn.ModuleList(a_class(c) if use_a else nn.Identity() for c in (64,128,320,512))
         self.seed=projection(512,width)
-        self.b=nn.ModuleList(CrossScaleFusionB(width,c,width,use_b) for c in (320,128,64))
+        self.b=nn.ModuleList(b_class(width,c,width,use_b) for c in (320,128,64))
         self.c=ProgressiveWaveletC(width) if use_c else None
         self.main_head=nn.Conv2d(32 if use_c else width,1,1)
         self.aux_head=nn.Conv2d(width,1,1)
