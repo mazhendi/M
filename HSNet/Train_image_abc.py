@@ -24,12 +24,24 @@ def structure_loss(logits,mask):
     return (bce+1-(inter+1)/(union-inter+1)).mean()
 
 
+def bce_iou_loss(logits,mask):
+    """Ordinary mean BCE + per-image soft IoU; no boundary pixel weights.
+
+    IoU uses spatial sums and +1 smoothing in numerator/denominator.
+    """
+    bce=F.binary_cross_entropy_with_logits(logits,mask,reduction='none').mean((2,3))
+    pred=logits.sigmoid()
+    inter=(pred*mask).sum((2,3))
+    union=(pred+mask-pred*mask).sum((2,3))
+    return (bce+1-(inter+1)/(union+1)).mean()
+
+
 def supervised_loss(outputs,mask,aux_weight=.4):
     """Four heads are SUMMED with unit weights; legacy dual keeps aux_weight."""
     if len(outputs)==4:
-        return sum(structure_loss(logits,mask) for logits in outputs)
+        return sum(bce_iou_loss(logits,mask) for logits in outputs)
     if len(outputs)==2:
-        return structure_loss(outputs[0],mask)+aux_weight*structure_loss(outputs[1],mask)
+        return bce_iou_loss(outputs[0],mask)+aux_weight*bce_iou_loss(outputs[1],mask)
     raise ValueError("Expected two or four output heads")
 
 
@@ -97,7 +109,7 @@ def main():
     optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr,weight_decay=args.weight_decay)
     loader=DataLoader(train,batch_size=args.batchsize,shuffle=True,num_workers=args.workers,
                       pin_memory=args.device.startswith('cuda'))
-    run=dict(vars(args),config=config,train_count=len(train),val_count=len(val),
+    run=dict(vars(args),loss_name="bce_iou",iou_smoothing=1.0,config=config,train_count=len(train),val_count=len(val),
              parameters=sum(p.numel() for p in model.parameters()))
     destination.mkdir(parents=True,exist_ok=True);(destination/'run.json').write_text(json.dumps(run,indent=2))
     print(json.dumps(run,indent=2),flush=True);best=-1

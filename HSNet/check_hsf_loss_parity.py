@@ -3,7 +3,7 @@ Only deprecated reduce= spelling is modernized to reduction=.
 """
 import torch
 import torch.nn.functional as F
-from Train_image_abc import structure_loss, supervised_loss
+from Train_image_abc import structure_loss
 
 def author_structure_loss(pred, mask):
     weit = 1 + 5 * torch.abs(F.avg_pool2d(mask, kernel_size=31, stride=1, padding=15) - mask)
@@ -38,12 +38,12 @@ def main():
                 torch.testing.assert_close(x.grad,y.grad,rtol=1e-12,atol=1e-12)
     outputs=[torch.randn(2,1,32,32,requires_grad=True) for _ in range(4)]
     mask=torch.rand_like(outputs[0]).round()
-    actual=supervised_loss(outputs,mask)
+    actual=sum(structure_loss(x,mask) for x in outputs)
     expected=sum(author_structure_loss(x,mask) for x in outputs)
     torch.testing.assert_close(actual,expected)
     actual.backward()
     assert all(x.grad is not None and x.grad.abs().sum()>0 for x in outputs)
-    print("PASS author parity: 16 value/gradient cases, extreme logits, four equal losses")
+    print("PASS author parity: 16 value/gradient cases, extreme logits, legacy weighted four-loss formula")
 
 if __name__=="__main__": main()
 

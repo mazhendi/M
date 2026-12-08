@@ -15,17 +15,18 @@ Latest pure-image training defaults now use:
 | 2(aux8) | after second B | 1/8 |
 | 3(aux4) | after third B, before C | 1/4 |
 
-All labels are the same pixelwise GT mask. Outputs are bilinearly resized to
-input size before weightedBCE+weightedIoU loss. No extra annotations or boundary
-losses. L=sum_i structure_loss(output_i,GT). Forward returns logits, no sigmoid.
-The loss matches the released HSF-Net author implementation: boundary-weighted
-BCE plus weighted soft IoU, with unit-weight summation over four heads.
-Reference: https://github.com/qyl-123/HSFNet/blob/main/Train.py
-The earlier description suggesting a different loss was incorrect: the paper
-formulas alone did not reflect the weighting present in its released code.
-Our head positions still follow our own graph, so the whole network is not
-an exact copy of HSF-Net.
-Inference still takes output0 ONLY, no sum/learned fusion of predictions.
+All four predictions use the same GT mask, resized logits, and ordinary
+(unweighted) BCE + soft IoU. There is no boundary pixel weighting.
+For each image, BCE is averaged over pixels and soft IoU uses spatial sums:
+`L_i = mean(BCEWithLogits(P_i,Y)) + 1 - (sum(sigmoid(P_i)*Y)+1) /
+(sum(sigmoid(P_i)+Y-sigmoid(P_i)*Y)+1)`.
+Each head loss is averaged over the batch; total loss is the SUM of all four
+head losses with coefficients 1,1,1,1 (not averaged).
+This is the user's explicitly selected loss; it differs from the released
+HSF-Net author's boundary-weighted implementation. The old `structure_loss`
+function is retained only for historical checks and is not used by this trainer.
+`run.json` records `loss_name=bce_iou` and `iou_smoothing=1.0`.
+Inference uses output0 only. Head locations and A/B/C remain unchanged.
 
 ## Learning rate
 
@@ -77,6 +78,6 @@ strict restoration, and boundary epochs for LR changes. Synthetic one-epoch
 training/checkpoint/native-size PNG export is also checked. These do not
 establish GPU performance, real-data accuracy or an expected improvement.
 
-Author-loss parity check: `python check_hsf_loss_parity.py`. This compares
+Historical weighted-loss parity check (not the active training loss): `python check_hsf_loss_parity.py`. This compares
 loss values and logit gradients against the released author formula, including
 empty/full masks, soft masks, and extreme logits.

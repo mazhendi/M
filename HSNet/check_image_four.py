@@ -1,7 +1,7 @@
 """Four-head loss, graph attachment, legacy reload, milestone checks."""
 import torch
 from lib.image_abc import ImageABC
-from Train_image_abc import structure_loss,supervised_loss,apply_lr_milestone
+from Train_image_abc import bce_iou_loss,supervised_loss,apply_lr_milestone
 
 
 def main():
@@ -17,7 +17,7 @@ def main():
     assert all(captured[f'b{i}'] is captured[f'head{i}'] for i in range(3))
     mask=torch.rand_like(outputs[0]).round()
     loss=supervised_loss(outputs,mask)
-    expected=sum(structure_loss(x,mask) for x in outputs)
+    expected=sum(bce_iou_loss(x,mask) for x in outputs)
     assert torch.equal(loss,expected)
     assert torch.equal(loss,supervised_loss(outputs,mask,aux_weight=999))
     loss.backward()
