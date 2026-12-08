@@ -18,8 +18,13 @@ Latest pure-image training defaults now use:
 All labels are the same pixelwise GT mask. Outputs are bilinearly resized to
 input size before weightedBCE+weightedIoU loss. No extra annotations or boundary
 losses. L=sum_i structure_loss(output_i,GT). Forward returns logits, no sigmoid.
-This adopts four-stage **equal supervision**, but is not an exact copy of
-HSF-Net: our head positions and weighted structure loss follow our own graph.
+The loss matches the released HSF-Net author implementation: boundary-weighted
+BCE plus weighted soft IoU, with unit-weight summation over four heads.
+Reference: https://github.com/qyl-123/HSFNet/blob/main/Train.py
+The earlier description suggesting a different loss was incorrect: the paper
+formulas alone did not reflect the weighting present in its released code.
+Our head positions still follow our own graph, so the whole network is not
+an exact copy of HSF-Net.
 Inference still takes output0 ONLY, no sum/learned fusion of predictions.
 
 ## Learning rate
@@ -71,3 +76,7 @@ Check: `python check_image_four.py`. CPU random-weight checks cover full-PVT
 strict restoration, and boundary epochs for LR changes. Synthetic one-epoch
 training/checkpoint/native-size PNG export is also checked. These do not
 establish GPU performance, real-data accuracy or an expected improvement.
+
+Author-loss parity check: `python check_hsf_loss_parity.py`. This compares
+loss values and logit gradients against the released author formula, including
+empty/full masks, soft masks, and extreme logits.

@@ -13,6 +13,11 @@ from utils.image_abc_data import ImagePairs,assert_disjoint
 
 
 def structure_loss(logits,mask):
+    """Boundary-weighted BCE + soft IoU, matching HSFNet Train.py.
+
+    Reference: https://github.com/qyl-123/HSFNet/blob/main/Train.py
+    Four-head supervision sums this loss with unit weights.
+    """
     weight=1+5*(F.avg_pool2d(mask,31,1,15)-mask).abs()
     bce=(weight*F.binary_cross_entropy_with_logits(logits,mask,reduction='none')).sum((2,3))/weight.sum((2,3))
     pred=logits.sigmoid();inter=(pred*mask*weight).sum((2,3));union=((pred+mask)*weight).sum((2,3))

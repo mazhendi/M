@@ -1,3 +1,5 @@
+> Loss verification: the current four-head trainer matches the released [HSF-Net author loss](https://github.com/qyl-123/HSFNet/blob/main/Train.py): boundary-weighted BCE + weighted IoU, summed with four unit weights. The previous suggestion that its code used ordinary BCE/IoU was incorrect. See [verification and settings](HSNet/IMAGE_FOUR_HEAD.md). Run `python check_hsf_loss_parity.py` inside HSNet for value/gradient parity checks.
+
 ## Latest training: four equal-weight heads, LR drops at15/30/60
 
 Image-only training now defaults to `--supervision four --lr_milestones 15 30 60`.
