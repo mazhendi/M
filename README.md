@@ -1,4 +1,4 @@
-> Current image-only training: **four-output deep supervision, ordinary (unweighted) BCE + soft IoU for each output, summed with unit weights**. No boundary pixel weighting. LR halves at epochs 15/30/60. This explicitly chosen loss differs from HSF-Net's released weighted loss. See [settings](HSNet/IMAGE_FOUR_HEAD.md); run `python check_plain_loss.py` and `python check_image_four.py` inside HSNet.
+> Default restored to **v2 dual-head**: A-v2/B-v2 + unchanged C, boundary-weighted BCE + weighted IoU, main/aux weights 1/0.4, LR halves at epochs 15/30. See [training command and settings](HSNet/IMAGE_V2_DUAL.md). Four-head ordinary-loss training is historical and opt-in.
 
 ## Latest training: four equal-weight heads, LR drops at15/30/60
 

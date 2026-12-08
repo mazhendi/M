@@ -1,3 +1,5 @@
+> Current default restored to **A-v2/B-v2 + unchanged C, dual supervision, weighted BCE + weighted IoU, main/aux weights 1/0.4, LR halves at epochs 15/30**. See [restored settings](IMAGE_V2_DUAL.md). Four-head settings below are historical and require explicit flags.
+
 # Four equal-weight segmentation heads and third LR decay
 
 Latest pure-image training defaults now use:

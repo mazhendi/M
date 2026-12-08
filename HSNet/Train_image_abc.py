@@ -37,11 +37,11 @@ def bce_iou_loss(logits,mask):
 
 
 def supervised_loss(outputs,mask,aux_weight=.4):
-    """Four heads are SUMMED with unit weights; legacy dual keeps aux_weight."""
+    """Explicit four mode uses plain BCE/IoU; restored dual uses weighted structure loss."""
     if len(outputs)==4:
         return sum(bce_iou_loss(logits,mask) for logits in outputs)
     if len(outputs)==2:
-        return bce_iou_loss(outputs[0],mask)+aux_weight*bce_iou_loss(outputs[1],mask)
+        return structure_loss(outputs[0],mask)+aux_weight*structure_loss(outputs[1],mask)
     raise ValueError("Expected two or four output heads")
 
 
@@ -78,9 +78,9 @@ def main():
     p.add_argument('--epochs',type=int,default=100);p.add_argument('--batchsize',type=int,default=8)
     p.add_argument('--size',type=int,default=352);p.add_argument('--width',type=int,default=128)
     p.add_argument('--lr',type=float,default=5e-5);p.add_argument('--weight_decay',type=float,default=1e-4)
-    p.add_argument('--supervision',choices=['four','dual'],default='four')
+    p.add_argument('--supervision',choices=['four','dual'],default='dual')
     p.add_argument('--aux_weight',type=float,default=.4,help='Only used for legacy dual supervision')
-    p.add_argument('--lr_milestones',type=int,nargs='+',default=[15,30,60])
+    p.add_argument('--lr_milestones',type=int,nargs='+',default=[15,30])
     p.add_argument('--scales',type=float,nargs='+',default=[.75,1,1.25])
     p.add_argument('--a_version',choices=['v1','v2'],default='v2')
     p.add_argument('--b_version',choices=['v1','v2'],default='v2')
@@ -109,7 +109,7 @@ def main():
     optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr,weight_decay=args.weight_decay)
     loader=DataLoader(train,batch_size=args.batchsize,shuffle=True,num_workers=args.workers,
                       pin_memory=args.device.startswith('cuda'))
-    run=dict(vars(args),loss_name="bce_iou",iou_smoothing=1.0,config=config,train_count=len(train),val_count=len(val),
+    run=dict(vars(args),loss_name=("weighted_structure" if args.supervision=="dual" else "bce_iou"),iou_smoothing=1.0,config=config,train_count=len(train),val_count=len(val),
              parameters=sum(p.numel() for p in model.parameters()))
     destination.mkdir(parents=True,exist_ok=True);(destination/'run.json').write_text(json.dumps(run,indent=2))
     print(json.dumps(run,indent=2),flush=True);best=-1
