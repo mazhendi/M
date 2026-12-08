@@ -1,5 +1,9 @@
 # Image-only ABC: four scale enhancers, three fusions, two-stage wavelet reconstruction
 
+> **Latest training update:** four equal-weight heads and LR drops at15/30/60
+> are now CLI defaults. See [IMAGE_FOUR_HEAD.md](IMAGE_FOUR_HEAD.md).
+> Older two-head settings/counts below remain historical references.
+
 > **Version note:** This document describes the original v1 A/B operators.
 > The training CLI now defaults to upgraded v2/v2; see [IMAGE_AB_V2.md](IMAGE_AB_V2.md).
 > Pass `--a_version v1 --b_version v1` to reproduce the architecture/parameter

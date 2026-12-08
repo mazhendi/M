@@ -1,3 +1,17 @@
+## Latest training: four equal-weight heads, LR drops at15/30/60
+
+Image-only training now defaults to `--supervision four --lr_milestones 15 30 60`.
+Heads are final-after-C plus1/16,1/8,1/4 after the three B blocks. All four
+weighted-BCE+IoU losses are summed with unit weights, no0.4 auxiliary factor.
+Inference still uses final only. A/B-v2 and wavelet C operators are unchanged.
+
+See [HSNet/IMAGE_FOUR_HEAD.md](HSNet/IMAGE_FOUR_HEAD.md) for exact settings and
+commands. Starting lr5e-5 becomes2.5e-5,1.25e-5,6.25e-6 before epochs15,30,60.
+Legacy dual-head checkpoints remain testable via saved configs. New four-head
+runs need fresh training; no automatic full-checkpoint conversion/resume added.
+CPU gradient/shape/schedule and synthetic pipeline checks passed; no real-data
+accuracy improvement is claimed. Independent validation remains required.
+
 ## Current image-only upgrade: A-v2 / B-v2, same wavelet C
 
 The `Train_image_abc.py` CLI now defaults to `--a_version v2 --b_version v2`.

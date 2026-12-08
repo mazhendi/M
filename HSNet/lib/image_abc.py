@@ -207,17 +207,20 @@ class ProgressiveWaveletC(nn.Module):
 
 
 class ImageABC(nn.Module):
-    """Returns (main,aux) raw full-input-size logits; aux from B at1/8.
+    """Raw full-size logits: dual=(main,aux8); four=(main,aux16,aux8,aux4).
     No text, external detector, MSP or mask-dependent feature gating.
     """
     def __init__(self,pretrained=None,width=128,use_a=True,use_b=True,use_c=True,
-                 a_version="v1",b_version="v1"):
+                 a_version="v1",b_version="v1",supervision="dual"):
         super().__init__()
         if width<8 or width%8:
             raise ValueError('width must be positive multiple of8')
         if a_version not in {"v1","v2"} or b_version not in {"v1","v2"}:
             raise ValueError("a_version and b_version must be v1 or v2")
         from lib.pvtv2 import pvt_v2_b2
+        if supervision not in {"dual","four"}:
+            raise ValueError("supervision must be dual or four")
+        self.supervision=supervision
         self.backbone=pvt_v2_b2()
         if pretrained is not None:
             if not Path(pretrained).is_file(): raise FileNotFoundError(pretrained)
@@ -232,6 +235,9 @@ class ImageABC(nn.Module):
         self.c=ProgressiveWaveletC(width) if use_c else None
         self.main_head=nn.Conv2d(32 if use_c else width,1,1)
         self.aux_head=nn.Conv2d(width,1,1)
+        if supervision=="four":
+            self.aux_head16=nn.Conv2d(width,1,1)
+            self.aux_head4=nn.Conv2d(width,1,1)
 
     def forward(self,image):
         if image.ndim!=4 or image.shape[1]!=3 or min(image.shape[-2:])<32:
@@ -240,7 +246,13 @@ class ImageABC(nn.Module):
         features=[a(x) for a,x in zip(self.a,self.backbone(image))]
         d=self.seed(features[3])
         d=self.b[0](d,features[2])
+        aux16=self.aux_head16(d) if self.supervision=="four" else None
         d=self.b[1](d,features[1]);aux=self.aux_head(d)
         d=self.b[2](d,features[0])
+        aux4=self.aux_head4(d) if self.supervision=="four" else None
         if self.c is not None: d=self.c(d,image.shape[-2:])
-        return resize(self.main_head(d),image.shape[-2:]),resize(aux,image.shape[-2:])
+        main=resize(self.main_head(d),image.shape[-2:])
+        if self.supervision=="four":
+            return (main,resize(aux16,image.shape[-2:]),resize(aux,image.shape[-2:]),
+                    resize(aux4,image.shape[-2:]))
+        return main,resize(aux,image.shape[-2:])

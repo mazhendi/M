@@ -1,5 +1,9 @@
 # Upgraded image-only A/B (v2), C unchanged
 
+> **Latest training update:** four equal-weight heads and LR drops at15/30/60
+> are now CLI defaults. See [IMAGE_FOUR_HEAD.md](IMAGE_FOUR_HEAD.md).
+> Older two-head settings/counts below remain historical references.
+
 This implements the last agreed A/B flowcharts in the existing image-only ABC.
 Four A instances, three B instances, original two-stage wavelet C, auxiliary
 head after second B, main/aux losses and final-only inference are unchanged.
