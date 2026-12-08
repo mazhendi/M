@@ -208,6 +208,7 @@ class ProgressiveWaveletC(nn.Module):
 
 class ImageABC(nn.Module):
     """Raw full-size logits: dual=(main,aux8); four=(main,aux16,aux8,aux4).
+    region_refine=(region+detail_residual, region); region head at1/4.
     No text, external detector, MSP or mask-dependent feature gating.
     """
     def __init__(self,pretrained=None,width=128,use_a=True,use_b=True,use_c=True,
@@ -218,8 +219,8 @@ class ImageABC(nn.Module):
         if a_version not in {"v1","v2"} or b_version not in {"v1","v2"}:
             raise ValueError("a_version and b_version must be v1 or v2")
         from lib.pvtv2 import pvt_v2_b2
-        if supervision not in {"dual","four"}:
-            raise ValueError("supervision must be dual or four")
+        if supervision not in {"dual","four","region_refine"}:
+            raise ValueError("supervision must be dual, four or region_refine")
         self.supervision=supervision
         self.backbone=pvt_v2_b2()
         if pretrained is not None:
@@ -235,6 +236,10 @@ class ImageABC(nn.Module):
         self.c=ProgressiveWaveletC(width) if use_c else None
         self.main_head=nn.Conv2d(32 if use_c else width,1,1)
         self.aux_head=nn.Conv2d(width,1,1)
+        if supervision=="region_refine":
+            # main_head predicts an additive detail residual; initially identity.
+            nn.init.zeros_(self.main_head.weight)
+            nn.init.zeros_(self.main_head.bias)
         if supervision=="four":
             self.aux_head16=nn.Conv2d(width,1,1)
             self.aux_head4=nn.Conv2d(width,1,1)
@@ -247,11 +252,16 @@ class ImageABC(nn.Module):
         d=self.seed(features[3])
         d=self.b[0](d,features[2])
         aux16=self.aux_head16(d) if self.supervision=="four" else None
-        d=self.b[1](d,features[1]);aux=self.aux_head(d)
+        d=self.b[1](d,features[1])
+        aux=self.aux_head(d) if self.supervision!="region_refine" else None
         d=self.b[2](d,features[0])
+        if self.supervision=="region_refine":aux=self.aux_head(d)
         aux4=self.aux_head4(d) if self.supervision=="four" else None
         if self.c is not None: d=self.c(d,image.shape[-2:])
         main=resize(self.main_head(d),image.shape[-2:])
+        if self.supervision=="region_refine":
+            region=resize(aux,image.shape[-2:])
+            return main+region,region
         if self.supervision=="four":
             return (main,resize(aux16,image.shape[-2:]),resize(aux,image.shape[-2:]),
                     resize(aux4,image.shape[-2:]))

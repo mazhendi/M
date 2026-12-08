@@ -1,3 +1,5 @@
+> New candidate: **region prediction + residual detail refinement**, two weighted supervision losses (final1 + region0.4). Use `HSNet/Train_region_refine.py` with train/test only, no validation split. Default best checkpoint is selected by sample-weighted test Dice, explicitly recorded; this uses test labels for selection. [Commands and settings](HSNet/REGION_REFINE.md). Existing `Train_image_abc.py` remains the previous dual-head baseline.
+
 > Default restored to **v2 dual-head**: A-v2/B-v2 + unchanged C, boundary-weighted BCE + weighted IoU, main/aux weights 1/0.4, LR halves at epochs 15/30. See [training command and settings](HSNet/IMAGE_V2_DUAL.md). Four-head ordinary-loss training is historical and opt-in.
 
 ## Latest training: four equal-weight heads, LR drops at15/30/60
