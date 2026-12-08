@@ -4,13 +4,12 @@ import os
 import argparse
 from datetime import datetime
 from lib.pvt import PolypPVT
-from utils.dataloader import get_loader, test_dataset
+from utils.dataloader import get_loader
 from utils.utils import clip_gradient, adjust_lr, AvgMeter
 import torch.nn.functional as F
 import numpy as np
 import logging
 
-import matplotlib.pyplot as plt
 
 def structure_loss(pred, mask):
     weit = 1 + 5 * torch.abs(F.avg_pool2d(mask, kernel_size=31, stride=1, padding=15) - mask)
@@ -25,20 +24,8 @@ def structure_loss(pred, mask):
     return (wbce + wiou).mean()
 
 
-def test(model, path, dataset):
-    from utils.batch_eval import batched_test
-    data_path = os.path.join(path, dataset)
-    options = globals().get('opt')
-    return batched_test(model, os.path.join(data_path,'images')+os.sep,
-                        os.path.join(data_path,'masks')+os.sep,
-                        batch_size=getattr(options,'eval_batchsize',8),
-                        workers=getattr(options,'eval_workers',4))
-
-
-
-def train(train_loader, model, optimizer, epoch, test_path):
+def train(train_loader, model, optimizer, epoch):
     model.train()
-    global best
     size_rates = [0.75, 1, 1.25] 
     loss_P2_record = AvgMeter()
     for i, pack in enumerate(train_loader, start=1):
@@ -72,50 +59,15 @@ def train(train_loader, model, optimizer, epoch, test_path):
                   ' lateral-5: {:0.4f}]'.
                   format(datetime.now(), epoch, opt.epoch, i, total_step,
                          loss_P2_record.show()))
-    # save model 
-    save_path = (opt.train_save)
-    if not os.path.exists(save_path):
-        os.makedirs(save_path)
-    torch.save(model.state_dict(), save_path +str(epoch)+ 'PolypPVT.pth')
-    # choose the best model
-
-    global dict_plot
-   
-    test1path = './dataset/TestDataset/'
-    if (epoch + 1) % 1 == 0:
-        for dataset in ['CVC-300', 'CVC-ClinicDB', 'Kvasir', 'CVC-ColonDB', 'ETIS-LaribPolypDB']:
-            dataset_dice = test(model, test1path, dataset)
-            logging.info('epoch: {}, dataset: {}, dice: {}'.format(epoch, dataset, dataset_dice))
-            print(dataset, ': ', dataset_dice)
-            dict_plot[dataset].append(dataset_dice)
-        meandice = test(model, test_path, 'test')
-        dict_plot['test'].append(meandice)
-        if meandice > best:
-            best = meandice
-            torch.save(model.state_dict(), save_path + 'PolypPVT.pth')
-            torch.save(model.state_dict(), save_path +str(epoch)+ 'PolypPVT-best.pth')
-            print('##############################################################################best', best)
-            logging.info('##############################################################################best:{}'.format(best))
+    # Train-only: save checkpoints without evaluating or choosing a best model.
+    save_path = opt.train_save
+    os.makedirs(save_path, exist_ok=True)
+    state = model.state_dict()
+    torch.save(state, os.path.join(save_path, str(epoch) + 'PolypPVT.pth'))
+    torch.save(state, os.path.join(save_path, 'last.pth'))
 
 
-def plot_train(dict_plot=None, name = None):
-    color = ['red', 'lawngreen', 'lime', 'gold', 'm', 'plum', 'blue']
-    line = ['-', "--"]
-    for i in range(len(name)):
-        plt.plot(dict_plot[name[i]], label=name[i], color=color[i], linestyle=line[(i + 1) % 2])
-        transfuse = {'CVC-300': 0.902, 'CVC-ClinicDB': 0.918, 'Kvasir': 0.918, 'CVC-ColonDB': 0.773,'ETIS-LaribPolypDB': 0.733, 'test':0.83}
-        plt.axhline(y=transfuse[name[i]], color=color[i], linestyle='-')
-    plt.xlabel("epoch")
-    plt.ylabel("dice")
-    plt.title('Train')
-    plt.legend()
-    plt.savefig('eval.png')
-    # plt.show()
-    
-    
 if __name__ == '__main__':
-    dict_plot = {'CVC-300':[], 'CVC-ClinicDB':[], 'Kvasir':[], 'CVC-ColonDB':[], 'ETIS-LaribPolypDB':[], 'test':[]}
-    name = ['CVC-300', 'CVC-ClinicDB', 'Kvasir', 'CVC-ColonDB', 'ETIS-LaribPolypDB', 'test']
     ##################model_name#############################
     model_name = 'PolypPVT'
     ###############################################
@@ -152,18 +104,12 @@ if __name__ == '__main__':
                         default='./dataset/TrainDataset/',
                         help='path to train dataset')
 
-    parser.add_argument('--test_path', type=str,
-                        default='./dataset/TestDataset/',
-                        help='path to testing Kvasir dataset')
-
     parser.add_argument('--train_save', type=str,
                         default='./model_pth/'+model_name+'/')
 
-    parser.add_argument('--eval_batchsize', type=int, default=8)
-    parser.add_argument('--eval_workers', type=int, default=4)
     opt = parser.parse_args()
-    if opt.eval_batchsize<1 or opt.eval_workers<0:
-        parser.error('eval_batchsize must be positive; eval_workers nonnegative')
+    if opt.epoch < 2:
+        parser.error('--epoch must be at least2 (official range excludes endpoint)')
     logging.basicConfig(filename='train_log.log',
                         format='[%(asctime)s-%(filename)s-%(levelname)s:%(message)s]',
                         level=logging.INFO, filemode='a', datefmt='%Y-%m-%d %I:%M:%S %p')
@@ -172,7 +118,6 @@ if __name__ == '__main__':
     # torch.cuda.set_device(0)  # set your gpu device
     model = PolypPVT().cuda()
 
-    best = 0
 
     params = model.parameters()
 
@@ -193,8 +138,8 @@ if __name__ == '__main__':
 
     for epoch in range(1, opt.epoch):
         adjust_lr(optimizer, opt.lr, epoch, 0.1, 200)
-        train(train_loader, model, optimizer, epoch, opt.test_path)
+        train(train_loader, model, optimizer, epoch)
     
-    # plot the eval.png in the training stage
-    # plot_train(dict_plot, name)
+    torch.save(model.state_dict(), os.path.join(opt.train_save, 'final.pth'))
+    print('Training finished; evaluate final.pth separately. No test-based selection.')
 

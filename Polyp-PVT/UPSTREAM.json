@@ -12,5 +12,5 @@
     "ABC_CHANGES.md"
   ],
   "unchanged_training_and_testing": false,
-  "evaluation_change": "Batch inference only; original per-image Dice, datasets and best-selection logic retained"
+  "evaluation_change": "Train-only: no test/validation or checkpoint selection. Per-epoch raw weights,last.pth,final.pth."
 }

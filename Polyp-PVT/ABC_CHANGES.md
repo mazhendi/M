@@ -1,103 +1,61 @@
-# ABC substitution inside the official Polyp-PVT code tree
+# Official Polyp-PVT + ABC: train only
 
-This directory is based on the official repository:
-https://github.com/DengPingFan/Polyp-PVT
-Architecture attribution: Dong et al., Polyp-PVT, CAAI AIR2023.
-Use is subject to upstream's research/education-only terms in README.md.
+Architecture: official Polyp-PVT shallow/deep topology, CIM/CFM/SAM replaced
+by A/B/C. Original source: https://github.com/DengPingFan/Polyp-PVT
+Respect upstream research/education-only terms and cite Dong et al.,CAAI AIR2023.
+A enhances F1; B fuses F2/F3/F4; C mixes aligned shallow/deep1/8 features.
+Two heads use equal weighted BCE+IoU; Test.py sums both logits.
 
-Only lib/pvt.py's PolypPVT class is replaced by an ABC implementation with
-its original constructor and two-output forward signature. Original helper
-classes remain as reference but are not instantiated by the modified model.
-Additional files lib/polyp_pvt_abc.py and lib/image_abc.py supply our operators.
-
-- A on F1 replaces CIM (local + pooled-context attention).
-- B fuses projected F2/F3/F4 to1/8, replacing CFM.
-- C fuses aligned shallow/deep1/8 features with Haar processing, replacing SAM.
-- Channel width32, two1/8 heads, both resized to input size.
-- Train.py uses equal boundary-weighted BCE+IoU for both outputs.
-- Test.py sums both logits before sigmoid/minmax.
-
-Test.py, utils/dataloader.py, utils/utils.py, lib/pvtv2.py, train.sh and
-test.sh retain the official source text. Train.py now batches evaluation only;
-its optimizer, losses, LR schedule, data selection and save logic are retained. This is the entry point
-requested by the user, NOT HSNet/Train_polyp_pvt_abc.py.
-
-## Run from this directory
+## Current entry point: no evaluation during training
 
 ```bash
 cd Polyp-PVT
-# Put original flat backbone weights in pretrained_pth/pvt_v2_b2.pth.
-# Put full training and test data in dataset/TrainDataset and dataset/TestDataset.
-bash train.sh
-bash test.sh
+python Train.py --train_save ./model_pth/PolypPVT_ABC_trainonly/
 ```
 
-The unmodified official training additionally requires
-`dataset/TestDataset/test/images` and `dataset/TestDataset/test/masks`
-for best-checkpoint selection. That selection directory's original contents
-are not established. Populate it deliberately; it is not created or silently
-filled by this change. If it contains benchmark test labels, best selection
-uses test labels. The code also logs five benchmark datasets every epoch.
-There is no required validation split. Checkpoint default is
-model_pth/PolypPVT/PolypPVT.pth; Test.py defaults to a different path, so use:
+Only dataset/TrainDataset/images and masks are read in training. No validation
+split, test folders, per-epoch test Dice, best-model selection or automatic final
+test are used. --test_path/--eval_batchsize/--eval_workers are no longer train
+arguments. Test.py remains a separate official prediction-export script.
+
+Each epoch saves <epoch>PolypPVT.pth and last.pth as raw state dictionaries.
+After normal completion final.pth contains the final epoch's weights; it is
+NOT the best on any test or validation set. Use a NEW output folder to avoid
+mixing historical test-selected best files with this experiment.
 
 ```bash
-python Test.py --pth_path ./model_pth/PolypPVT/PolypPVT.pth
+# After training, export five-set predictions using the SAME final checkpoint.
+python Test.py --pth_path ./model_pth/PolypPVT_ABC_trainonly/final.pth
 ```
 
-Official defaults: AdamW lr1e-4, weight_decay1e-4, batch16,352input,
-three scales0.75/1/1.25, clamp EACH gradient element to[-0.5,0.5].
-`range(1,opt.epoch)` with default100 means99 epochs. The actual LR call is
-adjust_lr(...,decay_epoch=200); no LR decay occurs during default99epochs.
-These differ from our previous batch8/lr5e-5/norm-clipping setup.
-Augmentation defaults OFF. The original loader checks string 'True'; enable
-with `python Train.py --augmentation True` if desired. When enabled it uses
-old torchvision RandomRotation(resample=...), requiring a compatible version.
-Do not change enhancement settings without recording them for comparisons.
+Run the existing official six-metric evaluator on exported maps separately.
+There is no required TestDataset/test merged selection folder anymore.
+Test.py still requires the five datasets when you choose to run testing.
 
-The original recommended environment is Python3.8,torch1.7.1,torchvision0.8.2.
-ABC attention uses batch_first and requires a modern PyTorch version; the
-old official environment alone is not sufficient for these replacement modules.
-Use modern torch/torchvision with augmentation OFF for the unchanged scripts.
-Enabling old rotation augmentation needs an explicit compatibility patch.
-Other upstream dependencies
-include timm,numpy,Pillow,matplotlib,scipy,opencv-python,thop.
-Official scripts assume CUDA. Model-only CPU checks do not replace real
-GPU training or establish accuracy. Baseline weights need the original model;
-start ABC training from the original PVTv2-B2 backbone checkpoint.
+## Preserved training settings
 
-The upstream README's original model description/results apply to the original
-Polyp-PVT, not this ABC variant. Cite the source architecture; no measured
-accuracy improvement or novelty claim is made here.
+AdamW lr1e-4,weight_decay1e-4,batch16,352input,multiscale256/352/448,
+elementwise gradient clamp[-0.5,0.5], equal two-head structure losses.
+Official loop range(1,opt.epoch) means --epoch100 trains99epochs; --epoch101
+trains100epochs. The original LR call uses decay_epoch200, so no decay occurs
+in the default99epochs. No training-core/optimizer/schedule changes here.
 
-CPU verification passed: original Train.structure_loss backward on ABC outputs,
-original PolypPVT constructor/pretrained loading, all parameter gradients,
-strict state-dict reload and352/448 output shapes. Run `python check_abc.py`
-from this directory. Full official CUDA training has not been run here.
+Augmentation defaults OFF. Original string flag --augmentation True enables
+old RandomRotation(resample=...), requiring an explicit compatibility update
+on modern torchvision; it was not silently changed here.
+Load original flat PVTv2-B2 weights from pretrained_pth/pvt_v2_b2.pth.
+ABC attention requires modern PyTorch. Dependencies include torchvision,timm,
+Pillow,numpy,matplotlib,scipy,opencv-python,thop. Official training assumes CUDA.
 
-## Batched per-epoch evaluation
+## Verification and ongoing runs
 
-Train.py `test()` uses --eval_batchsize8 and --eval_workers4 by default.
-The original test_dataset transforms and sorted file pairing are reused.
-Each image still gets its own original-size interpolation, sigmoid, NumPy
-minmax, soft Dice(+1), rounding to4decimal places BEFORE dataset averaging.
-Masks are not resized or stacked. No autocast is added; no gradients recorded.
-The five logging datasets and separate `test` selection directory still both
-run each epoch. No assumption is made that their contents are identical.
-The prediction exporter Test.py remains original/single-image.
+Train-only syntax/static checks and checkpoint-save dispatch checks pass;
+training core is text-identical to the prior official trainer. Full forward/
+backward checks were performed on the unchanged model in the previous change.
+This change was not rerun as full CUDA training in the cloud.
 
-```bash
-python Train.py --eval_batchsize 8 --eval_workers 4
-python check_batch_eval.py
-```
-
-Batch1/2/8 with workers0 match the original sequential formula in the CPU
-synthetic test, including mixed native sizes and empty/full masks. Multiworker
-execution is not verified in this restricted cloud environment; use
-`python check_batch_eval.py --workers 0 2` on the local machine. Different
-GPU kernels/batch shapes may change tiny floating-point values and close-tie
-checkpoint selection; no bitwise identity guarantee or measured speedup is
-claimed. Actual epoch time needs measurement on the user's4090/storage.
-A running Python process does not hot-reload this change; it takes effect on
-the next launch. The original trainer has no resume option; do not restart an
-active run assuming its optimizer/epoch state will automatically continue.
+An already running process will not hot-reload updates. The official trainer
+has no optimizer/epoch resume support; do not assume restarting continues the
+existing run. Saved raw weights alone do not restore optimizer or RNG state.
+Historical batch-evaluation helper remains available but Train.py no longer
+calls it. Model effectiveness and actual total runtime require measurement.
