@@ -2,7 +2,8 @@
   "repository": "https://github.com/DengPingFan/Polyp-PVT",
   "source_tree": "cd71fbf9fcd8c32cc0f33699f4e0186073c64dc4",
   "modified_upstream_files": [
-    "lib/pvt.py"
+    "lib/pvt.py",
+    "Train.py"
   ],
   "additional_files": [
     "lib/image_abc.py",
@@ -10,5 +11,6 @@
     "check_abc.py",
     "ABC_CHANGES.md"
   ],
-  "unchanged_training_and_testing": true
+  "unchanged_training_and_testing": false,
+  "evaluation_change": "Batch inference only; original per-image Dice, datasets and best-selection logic retained"
 }

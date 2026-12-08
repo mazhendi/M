@@ -17,8 +17,9 @@ Additional files lib/polyp_pvt_abc.py and lib/image_abc.py supply our operators.
 - Train.py uses equal boundary-weighted BCE+IoU for both outputs.
 - Test.py sums both logits before sigmoid/minmax.
 
-Train.py, Test.py, utils/dataloader.py, utils/utils.py, lib/pvtv2.py,
-train.sh and test.sh retain the official source text. This is the entry point
+Test.py, utils/dataloader.py, utils/utils.py, lib/pvtv2.py, train.sh and
+test.sh retain the official source text. Train.py now batches evaluation only;
+its optimizer, losses, LR schedule, data selection and save logic are retained. This is the entry point
 requested by the user, NOT HSNet/Train_polyp_pvt_abc.py.
 
 ## Run from this directory
@@ -73,3 +74,30 @@ CPU verification passed: original Train.structure_loss backward on ABC outputs,
 original PolypPVT constructor/pretrained loading, all parameter gradients,
 strict state-dict reload and352/448 output shapes. Run `python check_abc.py`
 from this directory. Full official CUDA training has not been run here.
+
+## Batched per-epoch evaluation
+
+Train.py `test()` uses --eval_batchsize8 and --eval_workers4 by default.
+The original test_dataset transforms and sorted file pairing are reused.
+Each image still gets its own original-size interpolation, sigmoid, NumPy
+minmax, soft Dice(+1), rounding to4decimal places BEFORE dataset averaging.
+Masks are not resized or stacked. No autocast is added; no gradients recorded.
+The five logging datasets and separate `test` selection directory still both
+run each epoch. No assumption is made that their contents are identical.
+The prediction exporter Test.py remains original/single-image.
+
+```bash
+python Train.py --eval_batchsize 8 --eval_workers 4
+python check_batch_eval.py
+```
+
+Batch1/2/8 with workers0 match the original sequential formula in the CPU
+synthetic test, including mixed native sizes and empty/full masks. Multiworker
+execution is not verified in this restricted cloud environment; use
+`python check_batch_eval.py --workers 0 2` on the local machine. Different
+GPU kernels/batch shapes may change tiny floating-point values and close-tie
+checkpoint selection; no bitwise identity guarantee or measured speedup is
+claimed. Actual epoch time needs measurement on the user's4090/storage.
+A running Python process does not hot-reload this change; it takes effect on
+the next launch. The original trainer has no resume option; do not restart an
+active run assuming its optimizer/epoch state will automatically continue.

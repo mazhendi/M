@@ -26,38 +26,13 @@ def structure_loss(pred, mask):
 
 
 def test(model, path, dataset):
-
+    from utils.batch_eval import batched_test
     data_path = os.path.join(path, dataset)
-    image_root = '{}/images/'.format(data_path)
-    gt_root = '{}/masks/'.format(data_path)
-    model.eval()
-    num1 = len(os.listdir(gt_root))
-    test_loader = test_dataset(image_root, gt_root, 352)
-    DSC = 0.0
-    for i in range(num1):
-        image, gt, name = test_loader.load_data()
-        gt = np.asarray(gt, np.float32)
-        gt /= (gt.max() + 1e-8)
-        image = image.cuda()
-
-        res, res1  = model(image)
-        # eval Dice
-        res = F.upsample(res + res1 , size=gt.shape, mode='bilinear', align_corners=False)
-        res = res.sigmoid().data.cpu().numpy().squeeze()
-        res = (res - res.min()) / (res.max() - res.min() + 1e-8)
-        input = res
-        target = np.array(gt)
-        N = gt.shape
-        smooth = 1
-        input_flat = np.reshape(input, (-1))
-        target_flat = np.reshape(target, (-1))
-        intersection = (input_flat * target_flat)
-        dice = (2 * intersection.sum() + smooth) / (input.sum() + target.sum() + smooth)
-        dice = '{:.4f}'.format(dice)
-        dice = float(dice)
-        DSC = DSC + dice
-
-    return DSC / num1
+    options = globals().get('opt')
+    return batched_test(model, os.path.join(data_path,'images')+os.sep,
+                        os.path.join(data_path,'masks')+os.sep,
+                        batch_size=getattr(options,'eval_batchsize',8),
+                        workers=getattr(options,'eval_workers',4))
 
 
 
@@ -184,7 +159,11 @@ if __name__ == '__main__':
     parser.add_argument('--train_save', type=str,
                         default='./model_pth/'+model_name+'/')
 
+    parser.add_argument('--eval_batchsize', type=int, default=8)
+    parser.add_argument('--eval_workers', type=int, default=4)
     opt = parser.parse_args()
+    if opt.eval_batchsize<1 or opt.eval_workers<0:
+        parser.error('eval_batchsize must be positive; eval_workers nonnegative')
     logging.basicConfig(filename='train_log.log',
                         format='[%(asctime)s-%(filename)s-%(levelname)s:%(message)s]',
                         level=logging.INFO, filemode='a', datefmt='%Y-%m-%d %I:%M:%S %p')
@@ -218,3 +197,4 @@ if __name__ == '__main__':
     
     # plot the eval.png in the training stage
     # plot_train(dict_plot, name)
+
