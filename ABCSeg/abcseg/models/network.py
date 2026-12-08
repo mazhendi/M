@@ -1,4 +1,4 @@
-"""PVTv2-B2 + A x3 + channel-cross B x2 + reparameterizable C x1."""
+"""PVTv2-B2 + A x3 + configurable B x2 + reparameterizable C x1."""
 from pathlib import Path
 import torch
 from torch import nn
@@ -108,7 +108,7 @@ class DetailC(nn.Module):
 
 
 class ABCSeg(nn.Module):
-    def __init__(self,width=64,deploy=False,pretrained=None):
+    def __init__(self,width=64,deploy=False,pretrained=None,b_type="channel"):
         super().__init__()
         if width<16 or width%16:raise ValueError('width must be a multiple of16, at least16')
         self.backbone=pvt_v2_b2()
@@ -119,7 +119,12 @@ class ABCSeg(nn.Module):
             self.backbone.load_state_dict(state,strict=True)
         self.projections=nn.ModuleList(project(c,width) for c in (64,128,320,512))
         self.a=nn.ModuleList(ScaleA(width) for _ in range(3))
-        self.b=nn.ModuleList(ChannelB(width) for _ in range(2))
+        if b_type=="channel":b_class=ChannelB
+        elif b_type=="mamba":
+            from .mamba_b import MambaB
+            b_class=MambaB
+        else:raise ValueError('b_type must be channel or mamba')
+        self.b=nn.ModuleList(b_class(width) for _ in range(2))
         self.c=DetailC(width,deploy)
         self.main_head=nn.Conv2d(width,1,1);self.aux_head=nn.Conv2d(width,1,1)
 

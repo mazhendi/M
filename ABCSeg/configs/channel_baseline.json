@@ -1,0 +1,29 @@
+{
+  "train_path": "./dataset/TrainDataset",
+  "pretrained": "./pretrained_pth/pvt_v2_b2.pth",
+  "output": "./runs/abc_seed42",
+  "width": 64,
+  "size": 352,
+  "epochs": 100,
+  "batch_size": 8,
+  "workers": 4,
+  "lr": 5e-05,
+  "weight_decay": 0.0001,
+  "lr_milestones": [
+    15,
+    30
+  ],
+  "lr_gamma": 0.5,
+  "scales": [
+    0.75,
+    1.0,
+    1.25
+  ],
+  "aux_weight": 0.4,
+  "grad_clip": 0.5,
+  "augment": true,
+  "amp": false,
+  "seed": 42,
+  "save_every": 10,
+  "b_type": "channel"
+}

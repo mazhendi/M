@@ -66,7 +66,7 @@ class ProjectTests(unittest.TestCase):
             from abcseg.models.pvtv2 import pvt_v2_b2
             torch.save(pvt_v2_b2().state_dict(),root/'pvt.pth')
             cfg=json.loads((ROOT/'configs/default.json').read_text());cfg.update(train_path=str(root/'train'),
-                pretrained=str(root/'pvt.pth'),output=str(root/'run'),width=16,size=64,epochs=2,batch_size=2,
+                pretrained=str(root/'pvt.pth'),output=str(root/'run'),b_type="channel",width=16,size=64,epochs=2,batch_size=2,
                 workers=0,scales=[1],save_every=1,lr_milestones=[2])
             config=root/'config.json';config.write_text(json.dumps(cfg))
             def run(*args):

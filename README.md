@@ -1,3 +1,5 @@
+> **Latest ABCSeg B update:** three parallel1×1/3×3/5×5 local branches → official Mamba-1 CUDA selective SSM with four-direction2D scanning → gated FFN. A and C are unchanged. Default config now selects Mamba; previous channel B remains available and old checkpoint configs stay compatible. [Setup and GPU acceptance check](ABCSeg/MAMBA_B.md). Seven CPU regression tests pass; new Mamba CUDA execution/accuracy/speed remain unverified here.
+
 # M — current project: ABCSeg
 
 The complete current candidate is in **[ABCSeg/](ABCSeg/)**: PVTv2-B2 + A×3 + B×2 + C×1. It includes paired data processing/audit, train-only optimization with complete epoch-boundary resume, batched image-only prediction, six-metric evaluation, deploy folding and latency benchmarking. No validation split or per-epoch test selection. This is a new experimental project, not the removed Polyp-PVT ABC variant.

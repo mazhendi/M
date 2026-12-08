@@ -18,6 +18,7 @@ def atomic_save(state,path):
 
 
 def validate_config(c):
+    if c['b_type'] not in ('channel','mamba'):raise ValueError('b_type must be channel or mamba')
     for key in ('epochs','batch_size','size','save_every'):
         if c[key]<1:raise ValueError(f'{key} must be positive')
     if c['size']<64 or c['size']%32:raise ValueError('size must be a multiple of32, at least64')
@@ -36,6 +37,7 @@ def main():
     args=p.parse_args()
     if args.threads:torch.set_num_threads(args.threads)
     c=json.loads(Path(args.config).read_text())
+    c.setdefault('b_type','channel')  # legacy configs retain their original B
     for key in ('train_path','pretrained','output'):
         value=getattr(args,key)
         if value is not None:c[key]=value
@@ -51,10 +53,10 @@ def main():
     if resume:
         if resume.get('architecture')!='abcseg' or resume.get('deploy'):raise ValueError('Expected trainable ABCSeg checkpoint')
         for key in c:
-            if key!='output' and resume['config'].get(key)!=c[key]:raise ValueError(f'Resume setting mismatch: {key}')
+            if key!='output' and resume['config'].get(key,'channel' if key=='b_type' else None)!=c[key]:raise ValueError(f'Resume setting mismatch: {key}')
         if resume['data_fingerprint']!=fingerprint:raise ValueError('Training data changed since checkpoint')
     elif not c['pretrained']:raise ValueError('Provide original PVTv2-B2 pretrained weights')
-    model=ABCSeg(c['width'],pretrained=None if resume else c['pretrained']).to(device)
+    model=ABCSeg(c['width'],pretrained=None if resume else c['pretrained'],b_type=c['b_type']).to(device)
     optimizer=torch.optim.AdamW(model.parameters(),lr=c['lr'],weight_decay=c['weight_decay'])
     scaler=torch.amp.GradScaler('cuda',enabled=c['amp'] and device.type=='cuda')
     generator=torch.Generator().manual_seed(c['seed']);start=1

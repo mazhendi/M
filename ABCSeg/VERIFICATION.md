@@ -1,3 +1,17 @@
+# Current Mamba B verification scope
+
+New CPU component tests cover1/3/5 branches, gated FFN, four-direction indexing
+on rectangular inputs and gradients. Existing channel-model regressions remain
+applicable to old checkpoints and unchanged A/C/data/training/metrics.
+New Mamba CUDA execution has NOT been verified in this CPU-only environment.
+Use `python check_mamba_gpu.py` on the local CUDA environment before training.
+
+Current combined CPU regression:7 tests passed in39.023seconds. These include
+3 new component/legacy tests and4 existing channel-baseline tests. No official
+Mamba kernel is mocked or replaced in these checks.
+
+## Earlier channel-baseline verification
+
 # Verification
 
 CPU environment: Python3.12, PyTorch2.15.0+cpu, torchvision0.29.2+cpu,

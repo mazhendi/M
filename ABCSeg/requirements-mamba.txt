@@ -1,0 +1,3 @@
+# Optional CUDA dependency for b_type=mamba; do not install in a CPU-only environment.
+# Current upstream may require explicit selective_scan_cuda build opt-in; see MAMBA_B.md.
+mamba-ssm[causal-conv1d]>=2.2.4,<3

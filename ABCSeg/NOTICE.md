@@ -23,3 +23,10 @@ Architecture ideas discussed in the design phase were informed by supplied
 MPGF-Net, DSCNet, DBFRNet and MSBP-Net papers. Their trained models, numerical
 results and figures are not part of this project. Respect the original sources'
 licenses/permissions; no new license over third-party source is granted here.
+
+Mamba B uses the official `mamba_ssm.Mamba` selective state-space operator
+from https://github.com/state-spaces/mamba (Mamba-1 API), under its upstream
+Apache2.0 license. Cite Gu and Dao, Mamba: Linear-Time Sequence Modeling with
+Selective State Spaces, in publications using this variant. The image scanning
+wrapper and1/3/5 fusion are this project's candidate combination, not a novelty
+claim. No official Mamba code is vendored or replaced by a custom SSM here.
