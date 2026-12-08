@@ -1,3 +1,18 @@
+# M — current project: ABCSeg
+
+The complete current candidate is in **[ABCSeg/](ABCSeg/)**: PVTv2-B2 + A×3 + B×2 + C×1. It includes paired data processing/audit, train-only optimization with complete epoch-boundary resume, batched image-only prediction, six-metric evaluation, deploy folding and latency benchmarking. No validation split or per-epoch test selection. This is a new experimental project, not the removed Polyp-PVT ABC variant.
+
+- [Setup, data structure and commands](ABCSeg/README.md)
+- [Model](ABCSeg/abcseg/models/network.py)
+- [Configuration](ABCSeg/configs/default.json)
+- [Verification and limits](ABCSeg/VERIFICATION.md)
+
+No trained accuracy or GPU speed claims are made. Datasets and original PVTv2-B2 weights are external inputs.
+
+---
+
+## Earlier retained experiments (historical notes)
+
 > New candidate: **region prediction + residual detail refinement**, two weighted supervision losses (final1 + region0.4). Use `HSNet/Train_region_refine.py` with train/test only, no validation split. Default best checkpoint is selected by sample-weighted test Dice, explicitly recorded; this uses test labels for selection. [Commands and settings](HSNet/REGION_REFINE.md). Existing `Train_image_abc.py` remains the previous dual-head baseline.
 
 > Default restored to **v2 dual-head**: A-v2/B-v2 + unchanged C, boundary-weighted BCE + weighted IoU, main/aux weights 1/0.4, LR halves at epochs 15/30. See [training command and settings](HSNet/IMAGE_V2_DUAL.md). Four-head ordinary-loss training is historical and opt-in.

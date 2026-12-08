@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+dataset/
+pretrained_pth/
+runs/
+predictions/
+results/
+*.pth
+*.pt
