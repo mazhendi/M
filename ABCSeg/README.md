@@ -1,3 +1,8 @@
+> **当前默认：相邻尺度融合 A×3 / Mamba-B×3 / C×1。**
+> 五路特征为 F1、A(F1F2)、A(F2F3)、A(F3F4)、F4；三组配对并行，随后逐级解码。
+> ABC 内部机制不变；训练设置不变；需从 PVT 预训练重新训练。详见 [ADJACENT.md](ADJACENT.md)。
+> 下面原架构说明对应 `topology=legacy`；旧配置/权重未写 topology 时继续使用旧结构。
+
 > **最新 B 已更新为三路1×1/3×3/5×5局部交互＋官方 Mamba＋门控 FFN。**
 > 默认配置现在为 `b_type=mamba`，需要本机 CUDA 扩展；先阅读 [MAMBA_B.md](MAMBA_B.md)。
 > A、C保持原样，C没有新增频域。旧通道注意力版本保留在 `configs/channel_baseline.json`。

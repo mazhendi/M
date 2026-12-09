@@ -1,3 +1,18 @@
+# Adjacent topology verification
+
+2026-12-09: `python -m unittest discover -s tests -v` passed 8 tests in37.391s on CPU.
+The new topology test uses real ChannelB as a CPU reference, not a mock Mamba.
+It checks independent pair inputs, A/B resolutions, same-resolution C inputs,
+1/8 auxiliary placement, all-parameter finite gradients, rectangular outputs,
+C folding and strict checkpoint reload. The end-to-end pipeline test now uses
+adjacent topology: training, exact resume, deployment, prediction and six metrics.
+Legacy model and missing-topology checkpoint regressions also pass.
+
+Official MambaB is unchanged; its CUDA full-network execution for adjacent topology
+is NOT verified here. Run `python check_mamba_gpu.py --topology adjacent` locally.
+No actual dataset training, accuracy improvement, throughput or VRAM measurement
+is claimed by these CPU checks. Historical verification follows below.
+
 # Current Mamba B verification scope
 
 New CPU component tests cover1/3/5 branches, gated FFN, four-direction indexing

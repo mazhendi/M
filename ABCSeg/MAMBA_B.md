@@ -1,3 +1,7 @@
+> Latest default topology is adjacent A3/B3/C1, not the legacy two-B graph described below.
+> Original MambaB internals are unchanged. Run `python check_mamba_gpu.py --topology adjacent`.
+> See ADJACENT.md for exact routing and compatibility.
+
 # New B: 1x1/3x3/5x5 local interaction + official Mamba + gated FFN
 
 Only B changes. A, C, two heads, main1+aux0.4 weighted structure losses,
