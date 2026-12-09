@@ -1,19 +1,12 @@
-> **当前默认：相邻尺度融合 A×3 / Mamba-B×3 / C×1。**
-> 五路特征为 F1、A(F1F2)、A(F2F3)、A(F3F4)、F4；三组配对并行，随后逐级解码。
-> ABC 内部机制不变；训练设置不变；需从 PVT 预训练重新训练。详见 [ADJACENT.md](ADJACENT.md)。
-> 下面原架构说明对应 `topology=legacy`；旧配置/权重未写 topology 时继续使用旧结构。
-
-> **最新 B 已更新为三路1×1/3×3/5×5局部交互＋官方 Mamba＋门控 FFN。**
-> 默认配置现在为 `b_type=mamba`，需要本机 CUDA 扩展；先阅读 [MAMBA_B.md](MAMBA_B.md)。
-> A、C保持原样，C没有新增频域。旧通道注意力版本保留在 `configs/channel_baseline.json`。
-> 云端只完成CPU组件与旧版链路检查，官方Mamba CUDA前后向须运行 `python check_mamba_gpu.py`。
-
 # ABCSeg：完整的纯图像息肉分割实验项目
 
-本项目对应本次确定的 **PVTv2-B2 + A×3 + B×2 + C×1** 候选架构。
+本项目当前默认是 **PVTv2-B2 + 相邻配对 A×3 / 普通 SSM-B×2 / C×1**。
+完整连接和 SSM 数学定义见 [PAIRWISE_SSM.md](PAIRWISE_SSM.md)。
+上路 B 融合 G12+G23，下路 B 融合 G23+G34；两路并行进入 C，无单独 F1/F4 保留支路。
+旧结构通过 topology=legacy/adjacent 保留，旧权重缺少 topology 时仍按 legacy 加载。
 它不是已经删除的 Polyp-PVT 改版，也不导入 HSNet 目录中的 Python 文件。
 完整主干与评测依赖已包含，数据与预训练权重需自行放入。
-尚未完成真实数据训练，不能据此宣称优于基线或具有论文创新性。
+当前 pairwise-SSM 版尚未完成真实数据训练，不能据此宣称优于基线或具有论文创新性。
 
 ## 1. 模型与监督
 
@@ -21,10 +14,10 @@
 | --- | --- |
 | 主干 | 原始 PVTv2-B2 四阶段，全参数微调；严格加载原始 flat state_dict（或 state_dict 包装） |
 | 通道投影 | F1/F2/F3/F4 各投影至64通道 |
-| A×3 | F2/F3/F4：压缩至32通道，3/5/7深度卷积分支，逐位置三路 softmax 加权，投影＋残差 |
-| B×2 | 默认：深浅对齐→拼接压缩→1/3/5三路局部交互→官方Mamba四向扫描→门控FFN；旧通道交叉注意力为可选基线 |
-| C×1 | 区域特征上采样至1/4，与F1投影拼接；3×3/1×3/3×1/恒等BN分支相加后GELU |
-| 输出 | C后主头（原生1/4），第二个B后辅助头（原生1/8）；均上采样至输入尺寸 |
+| A×3 | F1F2/F2F3/F3F4先对齐拼接压缩，再分别进入A：压缩至32通道，3/5/7深度卷积分支，逐位置三路 softmax 加权，投影＋残差 |
+| B×2 | 默认：双输入对齐→拼接压缩→1/3/5局部交互→四向普通LTI-SSM→残差；无门控FFN，不使用Mamba |
+| C×1 | 下路B上采样至1/4，与上路B输出拼接；3×3/1×3/3×1/恒等BN分支相加后GELU |
+| 输出 | C后主头（原生1/4），下路B后辅助头（原生1/8）；均上采样至输入尺寸 |
 | 损失 | 加权BCE＋加权IoU；总损失=主损失+0.4×辅助损失 |
 | 推理 | 只用主头，不把两个头相加；仍执行轻量辅助头以维持统一forward接口 |
 | 部署 | 仅将C的四个线性分支折叠为单3×3卷积；其他投影、激活、预测头保持原样 |
@@ -98,7 +91,7 @@ AdamW weight_decay1e-4，15/30轮开始时各减半，梯度范数裁剪0.5。
 python train.py --config configs/default.json \
   --train-path ./dataset/TrainDataset \
   --pretrained ./pretrained_pth/pvt_v2_b2.pth \
-  --output ./runs/abc_mamba_seed42
+  --output ./runs/abc_pairwise_ssm_seed42
 ```
 
 必须使用新的输出目录。train.py不接受test或val路径，不会保存best.pth。
@@ -109,7 +102,7 @@ final不是按测试分数挑出的“最好权重”，而是预先固定的最
 ```bash
 # 从最近一个已完整结束的epoch继续；config保持一致。
 python train.py --config configs/default.json \
-  --resume ./runs/abc_mamba_seed42/last.pth
+  --resume ./runs/abc_pairwise_ssm_seed42/last.pth
 ```
 
 保存并恢复模型、优化器、AMP scaler、随机数和DataLoader生成器状态，
@@ -122,7 +115,7 @@ CPU检查验证了续训与不中断训练的权重一致；CUDA核仍可能产�
 ## 5. 训练结束后预测和六指标评测
 
 ```bash
-python predict.py --checkpoint ./runs/abc_mamba_seed42/final.pth \
+python predict.py --checkpoint ./runs/abc_pairwise_ssm_seed42/final.pth \
   --test-root ./dataset/TestDataset --output ./predictions/abc_seed42 \
   --batch-size 8 --workers 4
 
@@ -147,11 +140,11 @@ CPU可用 --workers 4 并行评测；受限环境用0。
 ## 6. C部署折叠及速度测试
 
 ```bash
-python deploy.py --checkpoint ./runs/abc_mamba_seed42/final.pth \
-  --output ./runs/abc_mamba_seed42/deploy.pth --device cuda
-python predict.py --checkpoint ./runs/abc_mamba_seed42/deploy.pth \
+python deploy.py --checkpoint ./runs/abc_pairwise_ssm_seed42/final.pth \
+  --output ./runs/abc_pairwise_ssm_seed42/deploy.pth --device cuda
+python predict.py --checkpoint ./runs/abc_pairwise_ssm_seed42/deploy.pth \
   --test-root ./dataset/TestDataset --output ./predictions/abc_seed42_deploy
-python benchmark.py --checkpoint ./runs/abc_mamba_seed42/deploy.pth \
+python benchmark.py --checkpoint ./runs/abc_pairwise_ssm_seed42/deploy.pth \
   --device cuda --batch-size 1 --size 352 --output ./results/latency.json
 ```
 
@@ -174,8 +167,9 @@ bash run_pipeline.sh ./dataset/TrainDataset ./dataset/TestDataset \
 
 ```bash
 python -m unittest discover -s tests -v
-# CUDA Mamba专用检查：
-python check_mamba_gpu.py
+# 当前普通SSM整网检查：
+python check_ssm.py --device cuda
+# 仅旧Mamba结构需要check_mamba_gpu.py和requirements-mamba.txt
 ```
 
 检查包括默认网络全参数梯度、352/448输出、C的非平凡BN折叠与边界像素、
@@ -183,4 +177,4 @@ python check_mamba_gpu.py
 端到端检查使用合成图片、小尺寸和随机主干checkpoint，只验证软件行为。
 不等同真实数据训练效果或4090速度测试。仅在已检查后才将结果写入验证记录。
 
-旧channel基线width64参数量：25,091,987（约25.09M）；新Mamba参数量由本机检查脚本报告。
+当前pairwise-SSM width64参数量：25,119,627（约25.12M）；CPU检查通过，GPU速度和实际精度待实测。

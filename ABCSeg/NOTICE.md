@@ -30,3 +30,12 @@ Apache2.0 license. Cite Gu and Dao, Mamba: Linear-Time Sequence Modeling with
 Selective State Spaces, in publications using this variant. The image scanning
 wrapper and1/3/5 fusion are this project's candidate combination, not a novelty
 claim. No official Mamba code is vendored or replaced by a custom SSM here.
+
+## Ordinary SSM B
+
+The new SSMB uses standard diagonal linear time-invariant state-space recurrence,
+zero-order-hold discretization and equivalent FFT causal convolution. It is not
+an official Mamba implementation and is not claimed to reproduce S4. Local135
+and direction indexing reuse this project's previous helpers; no Mamba instance
+or extension is imported by constructing SSMB. These standard operators alone
+do not establish scientific novelty.

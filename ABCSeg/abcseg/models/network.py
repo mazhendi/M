@@ -111,7 +111,7 @@ class ABCSeg(nn.Module):
     def __init__(self,width=64,deploy=False,pretrained=None,b_type="channel",topology="legacy"):
         super().__init__()
         if width<16 or width%16:raise ValueError('width must be a multiple of16, at least16')
-        if topology not in ('legacy','adjacent'):raise ValueError('topology must be legacy or adjacent')
+        if topology not in ('legacy','adjacent','pairwise'):raise ValueError('topology must be legacy, adjacent or pairwise')
         self.topology=topology
         self.backbone=pvt_v2_b2()
         if pretrained:
@@ -121,14 +121,17 @@ class ABCSeg(nn.Module):
             self.backbone.load_state_dict(state,strict=True)
         self.projections=nn.ModuleList(project(c,width) for c in (64,128,320,512))
         # Ordinary adapters sit outside A; original A/B/C internals remain unchanged.
-        if topology=='adjacent':
+        if topology in ('adjacent','pairwise'):
             self.pair_fusions=nn.ModuleList(project(2*width,width) for _ in range(3))
         self.a=nn.ModuleList(ScaleA(width) for _ in range(3))
         if b_type=="channel":b_class=ChannelB
         elif b_type=="mamba":
             from .mamba_b import MambaB
             b_class=MambaB
-        else:raise ValueError('b_type must be channel or mamba')
+        elif b_type=="ssm":
+            from .ssm_b import SSMB
+            b_class=SSMB
+        else:raise ValueError('b_type must be channel, mamba or ssm')
         self.b=nn.ModuleList(b_class(width) for _ in range(3 if topology=='adjacent' else 2))
         self.c=DetailC(width,deploy)
         self.main_head=nn.Conv2d(width,1,1);self.aux_head=nn.Conv2d(width,1,1)
@@ -138,11 +141,17 @@ class ABCSeg(nn.Module):
             raise ValueError('Expected NCHW RGB, both dimensions at least64')
         features=[p(x) for p,x in zip(self.projections,self.backbone(image))]
         f1,f2,f3,f4=features
-        if self.topology=='adjacent':
+        if self.topology in ('adjacent','pairwise'):
             # Three independent adjacent pairs: F1F2@1/4, F2F3@1/8, F3F4@1/16.
             pairs=[fuse(torch.cat((shallow,resize(deep,shallow.shape[-2:])),1))
                    for fuse,shallow,deep in zip(self.pair_fusions,features[:-1],features[1:])]
             g12,g23,g34=[a(x) for a,x in zip(self.a,pairs)]
+            if self.topology=='pairwise':
+                fine=self.b[0](g23,g12)   # G12 + G23 -> 1/4
+                coarse=self.b[1](g34,g23) # G23 + G34 -> 1/8 (parallel)
+                final=self.main_head(self.c(coarse,fine))
+                aux=self.aux_head(coarse)
+                return resize(final,image.shape[-2:]),resize(aux,image.shape[-2:])
             d3=self.b[0](f4,g34)
             d2=self.b[1](d3,g23)  # auxiliary head stays at 1/8
             region=self.b[2](d2,g12)  # final B runs at 1/4

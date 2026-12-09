@@ -1,3 +1,26 @@
+# Pairwise LTI-SSM verification
+
+2026-12-09: 11 tests passed in47.686s on CPU via
+`python -m unittest discover -s tests -v`.
+
+New checks exercise the actual diagonal LTI-SSM, without mocks:
+- FFT convolution agrees with explicit ZOH recurrence in float64, including
+  input and all parameter gradients (rtol1e-9 for gradient comparison).
+- Superposition, shift behavior, no future leakage/circular convolution and
+  finite gradients on12544-token input.
+- Exact tensor identity for B0(G23,G12), B1(G34,G23), C(coarse,fine), auxiliary
+  from coarse. No standalone F1/F4 decoder bypass. All-parameter gradients.
+- Strict train/deploy checkpoint reload and C folded parity on synthetic inputs.
+- Full synthetic pairwise-SSM train/resume/deploy/predict/evaluate/benchmark
+  pipeline, including exact resumed weights and legacy compatibility.
+
+`python check_ssm.py --device cpu` and the same command with `--amp` both PASS:
+width64, backward on2x64x96, finite outputs at256/352/448, 25,119,627 parameters.
+CPU bf16 autocast is not a CUDA performance or fp16 validation.
+No real training dataset, CUDA measurements or accuracy improvements claimed.
+C trained-checkpoint folding issue is not declared fixed; thresholds unchanged.
+Historical checks follow below.
+
 # Adjacent topology verification
 
 2026-12-09: `python -m unittest discover -s tests -v` passed 8 tests in37.391s on CPU.

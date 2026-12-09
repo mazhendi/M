@@ -18,8 +18,8 @@ def atomic_save(state,path):
 
 
 def validate_config(c):
-    if c['topology'] not in ('legacy','adjacent'):raise ValueError('Invalid topology')
-    if c['b_type'] not in ('channel','mamba'):raise ValueError('b_type must be channel or mamba')
+    if c['topology'] not in ('legacy','adjacent','pairwise'):raise ValueError('Invalid topology')
+    if c['b_type'] not in ('channel','mamba','ssm'):raise ValueError('b_type must be channel, mamba or ssm')
     for key in ('epochs','batch_size','size','save_every'):
         if c[key]<1:raise ValueError(f'{key} must be positive')
     if c['size']<64 or c['size']%32:raise ValueError('size must be a multiple of32, at least64')

@@ -1,7 +1,7 @@
 {
   "train_path": "./dataset/TrainDataset",
   "pretrained": "./pretrained_pth/pvt_v2_b2.pth",
-  "output": "./runs/abc_adjacent_mamba_seed42",
+  "output": "./runs/abc_pairwise_ssm_seed42",
   "width": 64,
   "size": 352,
   "epochs": 100,
@@ -25,6 +25,6 @@
   "amp": false,
   "seed": 42,
   "save_every": 10,
-  "b_type": "mamba",
-  "topology": "adjacent"
+  "b_type": "ssm",
+  "topology": "pairwise"
 }
